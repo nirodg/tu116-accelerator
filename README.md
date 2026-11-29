@@ -44,7 +44,23 @@ The pinned llama.cpp revision recommends compiling with CUDA 12 and `61-virtual;
 ./scripts/ab.sh pascal-mmq
 ```
 
-This builds stock-cuda12 (SM75) and pascal-mmq (61-virtual;80-virtual, forced MMQ) in separate directories and runs A/B/A using the same CUDA 12 compiler, models and parameters. The comparison continues rejecting different CUDA versions. This measures the combined architecture/forced-MMQ change, not architecture alone. Compare with CUDA 13 results descriptively; cross-toolkit differences are not isolated kernel improvements. No speedup is guaranteed. CUDA 12 builds are not yet validated on the target GPU.
+This builds stock-cuda12 (SM75) and pascal-mmq (61-virtual;80-virtual, forced MMQ) in separate directories and runs A/B/A using the same CUDA 12 compiler, models and parameters. The comparison continues rejecting different CUDA versions. This measures the combined architecture/forced-MMQ change, not architecture alone. Compare with CUDA 13 results descriptively; cross-toolkit differences are not isolated kernel improvements. On the target GTX 1660, a first A/B/A trial measured Q4_0 PP512 at 1608.23 vs 4975.07 t/s (+209.35%); TG256 was 173.79 vs 169.32 t/s (-2.57%). See the research log. Quality and individual factor effects are not yet validated.
+
+## Factorial experiment and quality screening
+
+```bash
+JOBS=12 ./scripts/matrix.sh
+```
+
+Builds all four CUDA 12 variants (SM75 automatic, SM75 forced MMQ, Pascal PTX automatic, Pascal PTX forced MMQ). Benchmarks in forward/reverse order to bracket drift. Reports each candidate vs stock and isolates the architecture and force-MMQ effects by comparing matched pairs. No source patches, no model downloads, no clock changes. Existing results are untouched.
+
+To compare perplexity on a fixed local plain-text corpus (at least 4096 tokens recommended, preferably WikiText-2 test data):
+
+```bash
+JOBS=12 ./scripts/quality.sh /absolute/path/to/wiki.test.raw
+```
+
+Uses the same model/checksums and CUDA 12 compiler, builds llama-perplexity as needed, and records the corpus hash, flags and raw logs. Default: 512 context, 8 chunks, all three quantizations, stock-cuda12 vs pascal-mmq. Set QUALITY_CHUNKS or QUALITY_CTX to adjust. The preliminary screen flags absolute relative PPL changes above 1% (configurable with PPL_TOLERANCE_PCT); this is an engineering threshold, not a significance test or proof of identical logits. For deployment, also compare real task accuracy, logits and long-context behavior. Review logs for full offload and errors.
 
 ## Publish privately
 

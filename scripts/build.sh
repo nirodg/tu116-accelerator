@@ -7,8 +7,10 @@ case "$variant" in
  mmq) mmq=ON; cublas=OFF;;
  cublas) mmq=OFF; cublas=ON;;
  stock-cuda12) mmq=OFF; cublas=OFF;;
+ mmq-cuda12) mmq=ON; cublas=OFF;;
+ pascal-auto) mmq=OFF; cublas=OFF; arch='61-virtual;80-virtual';;
  pascal-mmq) mmq=ON; cublas=OFF; arch='61-virtual;80-virtual';;
- *) echo 'Usage: build.sh stock|mmq|cublas|stock-cuda12|pascal-mmq' >&2; exit 2;;
+ *) echo 'Usage: build.sh stock|mmq|cublas|stock-cuda12|mmq-cuda12|pascal-auto|pascal-mmq' >&2; exit 2;;
 esac
 resolve_variant_cuda "$variant"
 [[ -f "$WORK/llama-revision" ]] || { echo 'Run setup first' >&2; exit 1; }

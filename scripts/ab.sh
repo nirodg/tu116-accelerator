@@ -3,8 +3,8 @@ source "$(dirname "$0")/common.sh"
 variant=${1:-mmq}
 case "$variant" in
   mmq|cublas) baseline=stock ;;
-  pascal-mmq) baseline=stock-cuda12; bash "$ROOT/scripts/build.sh" "$baseline" ;;
-  *) echo 'Usage: ab.sh mmq|cublas|pascal-mmq' >&2; exit 2 ;;
+  mmq-cuda12|pascal-auto|pascal-mmq) baseline=stock-cuda12; bash "$ROOT/scripts/build.sh" "$baseline" ;;
+  *) echo 'Usage: ab.sh mmq|cublas|mmq-cuda12|pascal-auto|pascal-mmq' >&2; exit 2 ;;
 esac
 bash "$ROOT/scripts/build.sh" "$variant"
 run=$(date -u +%Y%m%dT%H%M%SZ)

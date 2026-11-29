@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/common.sh"
 variant=${1:-stock}
-case "$variant" in stock|mmq|cublas|stock-cuda12|pascal-mmq) ;; *) echo 'Invalid variant' >&2; exit 2;; esac
+case "$variant" in stock|mmq|cublas|stock-cuda12|mmq-cuda12|pascal-auto|pascal-mmq) ;; *) echo 'Invalid variant' >&2; exit 2;; esac
 label=${2:-$variant-$(date -u +%Y%m%dT%H%M%SZ)}
 [[ "$label" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
 build="$WORK/build-$variant"
@@ -11,7 +11,7 @@ bench="$build/bin/llama-bench"
 compiler=$(sed -n 's/^CMAKE_CUDA_COMPILER:[^=]*=//p' "$build/CMakeCache.txt")
 [[ -n "$compiler" && -x "$compiler" ]] || { echo 'Build compiler unavailable; rebuild first' >&2; exit 1; }
 case "$variant" in
-  stock-cuda12|pascal-mmq) export CUDA12_CUDACXX="$compiler";;
+  stock-cuda12|mmq-cuda12|pascal-auto|pascal-mmq) export CUDA12_CUDACXX="$compiler";;
   *) export CUDACXX="$compiler";;
 esac
 resolve_variant_cuda "$variant"

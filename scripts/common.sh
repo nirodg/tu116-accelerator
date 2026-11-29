@@ -50,7 +50,7 @@ resolve_cuda() {
 # Explicitly isolate CUDA 12 experiments from the default toolkit.
 resolve_variant_cuda() {
   case "$1" in
-    stock-cuda12|pascal-mmq)
+    stock-cuda12|mmq-cuda12|pascal-auto|pascal-mmq)
       export CUDACXX="${CUDA12_CUDACXX:-/usr/local/cuda-12.9/bin/nvcc}"
       if [[ ! -x "$CUDACXX" ]]; then
         echo 'CUDA 12.9 required; install cuda-toolkit-12-9 or set CUDA12_CUDACXX=/absolute/path/to/nvcc' >&2

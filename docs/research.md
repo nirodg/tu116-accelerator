@@ -9,3 +9,19 @@
 - P6: add real server latency and concurrent-worker tests after single-request performance is understood. Router and multi-agent orchestration are postponed until GPU study is complete.
 
 References: [llama.cpp build options](https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md), [llama-bench](https://github.com/ggml-org/llama.cpp/tree/master/tools/llama-bench), [original GPU unlock research](https://github.com/Zagitta/gpu-unlock) (not applicable to TU116 Tensor Core throughput).
+
+## 2026-11-29 — measured on GTX 1660
+
+User-reported controlled A/B/A, CUDA 12.9.86, llama.cpp 918fe468d (short revision), Qwen3.5-0.8B-GGUF. Stock SM75 vs 61-virtual;80-virtual with forced MMQ.
+
+| Quant | Test | Stock A mean t/s | Pascal MMQ t/s | Change | A/A drift |
+|---|---|---:|---:|---:|---:|
+| Q4_0 | PP512 | 1608.23 | 4975.07 | +209.35% | -1.9% |
+| Q4_0 | PP2048 | 1482.01 | 4448.10 | +200.14% | +1.6% |
+| Q4_0 | TG256 | 173.79 | 169.32 | -2.57% | +4.9% |
+| Q8_0 | PP512 | 1573.89 | 3996.41 | +153.92% | +1.7% |
+| Q8_0 | TG256 | 143.70 | 147.81 | +2.86% | +4.9% |
+| BF16 | PP512 | 2016.12 | 2135.40 | +5.92% | +4.7% |
+| BF16 | TG256 | 76.86 | 77.50 | +0.83% | -0.4% |
+
+Strong prefill improvement; no convincing Q4/Q8 decode gain. CUDA 13 forced MMQ alone showed no reproducible Q4 gain. Forced cuBLAS on CUDA 13 reduced quantized PP by about 65–67% in initial A/B. The Pascal result uses upstream-recommended flags, not a novel kernel patch. Raw run files remain local; numbers above are transcribed from the user report, not independently verified. Next: factorial matrix, PPL screen, then profile decode and validate actual agent workloads.
