@@ -25,3 +25,24 @@ User-reported controlled A/B/A, CUDA 12.9.86, llama.cpp 918fe468d (short revisio
 | BF16 | TG256 | 76.86 | 77.50 | +0.83% | -0.4% |
 
 Strong prefill improvement; no convincing Q4/Q8 decode gain. CUDA 13 forced MMQ alone showed no reproducible Q4 gain. Forced cuBLAS on CUDA 13 reduced quantized PP by about 65–67% in initial A/B. The Pascal result uses upstream-recommended flags, not a novel kernel patch. Raw run files remain local; numbers above are transcribed from the user report, not independently verified. Next: factorial matrix, PPL screen, then profile decode and validate actual agent workloads.
+
+## Factorial follow-up and initial quality screen
+
+User-reported matrix run 20261129T053359Z: mean of two sweeps, CUDA 12.9 throughout.
+
+| Build | Q4_0 PP512 | Q8_0 PP512 | Q4_0 TG256 |
+|---|---:|---:|---:|
+| stock-cuda12 | 1606.03 | 1559.29 | 176.34 |
+| mmq-cuda12 | 1600.33 | 1593.28 | 178.68 |
+| pascal-auto | 506.26 | 524.52 | 179.71 |
+| pascal-mmq | 4846.21 | 4325.15 | 175.86 |
+
+Peak Q4_0 PP512 5042.24 t/s (+213.96%); mean about 3.02x stock. Neither factor independently reproduces the acceleration. Decode does not show a convincing gain. Exact instruction-level cause not established.
+
+| Quant | Stock PPL | Pascal PPL | Relative change |
+|---|---:|---:|---:|
+| Q4_0 | 21.8837 | 21.8731 | -0.048% |
+| Q8_0 | 18.3528 | 18.3679 | +0.082% |
+| BF16 | 18.3624 | 18.3626 | +0.001% |
+
+All pass the initial 1% PPL screen (8 chunks); this is not numerical equivalence or full task validation. Next: separate PP/TG Nsight Systems traces, quantify steady-state hot kernels and GPU idle gaps, then investigate targeted changes in a separate source worktree.

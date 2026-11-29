@@ -44,7 +44,7 @@ The pinned llama.cpp revision recommends compiling with CUDA 12 and `61-virtual;
 ./scripts/ab.sh pascal-mmq
 ```
 
-This builds stock-cuda12 (SM75) and pascal-mmq (61-virtual;80-virtual, forced MMQ) in separate directories and runs A/B/A using the same CUDA 12 compiler, models and parameters. The comparison continues rejecting different CUDA versions. This measures the combined architecture/forced-MMQ change, not architecture alone. Compare with CUDA 13 results descriptively; cross-toolkit differences are not isolated kernel improvements. On the target GTX 1660, a first A/B/A trial measured Q4_0 PP512 at 1608.23 vs 4975.07 t/s (+209.35%); TG256 was 173.79 vs 169.32 t/s (-2.57%). See the research log. Quality and individual factor effects are not yet validated.
+This builds stock-cuda12 (SM75) and pascal-mmq (61-virtual;80-virtual, forced MMQ) in separate directories and runs A/B/A using the same CUDA 12 compiler, models and parameters. The comparison continues rejecting different CUDA versions. This measures the combined architecture/forced-MMQ change, not architecture alone. Compare with CUDA 13 results descriptively; cross-toolkit differences are not isolated kernel improvements. On the target GTX 1660, a first A/B/A trial measured Q4_0 PP512 at 1608.23 vs 4975.07 t/s (+209.35%); TG256 was 173.79 vs 169.32 t/s (-2.57%). See the research log. The factorial experiment subsequently reproduced the speedup, and an eight-chunk WikiText-2 perplexity screen passed for all three quantizations. Full task/logit validation remains pending.
 
 ## Factorial experiment and quality screening
 
@@ -61,6 +61,17 @@ JOBS=12 ./scripts/quality.sh /absolute/path/to/wiki.test.raw
 ```
 
 Uses the same model/checksums and CUDA 12 compiler, builds llama-perplexity as needed, and records the corpus hash, flags and raw logs. Default: 512 context, 8 chunks, all three quantizations, stock-cuda12 vs pascal-mmq. Set QUALITY_CHUNKS or QUALITY_CTX to adjust. The preliminary screen flags absolute relative PPL changes above 1% (configurable with PPL_TOLERANCE_PCT); this is an engineering threshold, not a significance test or proof of identical logits. For deployment, also compare real task accuracy, logits and long-context behavior. Review logs for full offload and errors.
+
+## CUDA profiling
+
+```bash
+./scripts/profile.sh Q4_0
+# Optional: ./scripts/profile.sh Q8_0
+```
+
+Collects separate PP512 and TG256 Nsight Systems traces for stock-cuda12 and pascal-mmq. The existing binaries and model files are reused; no driver, clock, or source changes. NSYS can override the profiler executable; PROFILE_REPS defaults to 3. Upload or inspect the generated summary.txt first; full .nsys-rep, raw reports and logs remain local. See https://docs.nvidia.com/nsight-systems/UserGuide/ for trace interpretation.
+
+Node-level graph tracing captures individual GPU kernels but adds overhead. Captures include startup, model load, warmup and timed repetitions; phase-specific summaries are diagnostic, not steady-state throughput measurements. API durations and GPU durations can overlap and must not be added as wall time. Use the timeline to isolate steady-state decode; use Nsight Compute only after identifying hot kernels. Missing GPU traces or unsupported reports are blockers, not zero-duration results.
 
 ## Publish privately
 
