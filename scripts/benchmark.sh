@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/common.sh"
+resolve_cuda
 variant=${1:-stock}
 case "$variant" in stock|mmq|cublas) ;; *) echo 'Invalid variant' >&2; exit 2;; esac
 label=${2:-$variant-$(date -u +%Y%m%dT%H%M%SZ)}

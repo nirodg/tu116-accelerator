@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/common.sh"
+resolve_cuda
 variant=${1:-stock}
 case "$variant" in
  stock) mmq=OFF; cublas=OFF;;
@@ -14,7 +15,7 @@ for flag in GGML_CUDA_FORCE_MMQ GGML_CUDA_FORCE_CUBLAS; do
 done
 build="$WORK/build-$variant"
 cmake -S "$SRC" -B "$build" -G Ninja \
- -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=75 \
+ -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=75 -DCMAKE_CUDA_COMPILER="$CUDACXX" \
  -DGGML_CUDA=ON -DGGML_CUDA_FORCE_MMQ="$mmq" -DGGML_CUDA_FORCE_CUBLAS="$cublas" \
  -DLLAMA_BUILD_TOOLS=ON
 cmake --build "$build" --target llama-bench --parallel "${JOBS:-8}"

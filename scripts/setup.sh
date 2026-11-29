@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/common.sh"
+resolve_cuda
 for cmd in git cmake ninja curl python3 nvidia-smi nvcc sha256sum; do
   command -v "$cmd" >/dev/null || { echo "Missing $cmd; see README prerequisites" >&2; exit 1; }
 done

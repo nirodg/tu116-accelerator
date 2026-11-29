@@ -11,7 +11,7 @@ sudo apt update
 sudo apt install git cmake ninja-build build-essential curl python3 pciutils libcurl4-openssl-dev
 ```
 
-Install CUDA toolkit from NVIDIA's distribution-specific instructions if `nvcc` is absent; avoid blindly replacing a working driver. CMake/compiler versions must meet the chosen llama.cpp revision. For custom CUDA install, put its bin directory on PATH or set CUDACXX. Stop other inference workloads and keep the same GPU, power settings and cooling for each run. Allow several GB for models and builds.
+Install CUDA toolkit from NVIDIA's distribution-specific instructions if `nvcc` is absent; avoid blindly replacing a working driver. CMake/compiler versions must meet the chosen llama.cpp revision. CUDA discovery works in setup, builds and benchmarks: `CUDACXX` (executable path or command), then `CUDA_HOME` / `CUDA_PATH`, then `nvcc` on PATH, then `/usr/local/cuda`, then the newest `/usr/local/cuda-*` toolkit. Explicit selection is recommended if multiple toolkits are installed. For example, `CUDA_HOME=/usr/local/cuda-13.5 bash scripts/setup.sh` or `export PATH="/usr/local/cuda-13.5/bin:$PATH"`. PATH entries must be directories, not the `nvcc` executable. Discovery does not install or change drivers, and successful discovery is not a guarantee of toolkit/host compiler compatibility. Stop other inference workloads and keep the same GPU, power settings and cooling for each run. Allow several GB for models and builds.
 
 ## Quick start
 
