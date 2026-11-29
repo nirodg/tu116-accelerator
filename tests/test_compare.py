@@ -18,6 +18,19 @@ class CompareTest(unittest.TestCase):
             cmd = ['python3',str(ROOT/'scripts/compare.py'), *map(str,dirs)]
             result = subprocess.run(cmd, capture_output=True, text=True, check=True)
             self.assertIn('+20.00%',result.stdout)
+            for folder, clock in zip(dirs, (60, 90, 75)):
+                (folder/'cpu.txt').write_text(f'Model name: AMD Threadripper 1920X\nCPU(s): 24\nCPU(s) scaling MHz: {clock}%\nCPU MHz: {clock * 40}.0\n')
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            self.assertIn('+20.00%', result.stdout)
+            self.assertIn('ignoring live CPU frequency', result.stderr)
+            original_cpu = (dirs[1]/'cpu.txt').read_text()
+            for old, new in (('CPU(s): 24', 'CPU(s): 12'), ('1920X', '1950X')):
+                with self.subTest(field=old):
+                    (dirs[1]/'cpu.txt').write_text(original_cpu.replace(old, new))
+                    result = subprocess.run(cmd, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Unmatched control cpu.txt', result.stderr)
+            (dirs[1]/'cpu.txt').write_text(original_cpu)
             (dirs[1]/'args.txt').write_text('different')
             self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
 

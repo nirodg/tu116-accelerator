@@ -1,13 +1,27 @@
 #!/usr/bin/env python3
 """Compare matching llama-bench test cases; reject changed experimental controls."""
 import argparse
+import difflib
 import json
+import sys
 from pathlib import Path
 from statistics import mean
 
 QUANTS = ('Q4_0', 'Q8_0', 'BF16')
 CONTROLS = ('source-revision', 'revision', 'SHA256SUMS', 'args.txt', 'gpu-identity.txt', 'cpu.txt', 'kernel.txt', 'cuda.txt')
 KEYS = ('n_prompt', 'n_gen', 'n_depth', 'n_batch', 'n_ubatch', 'n_threads', 'n_gpu_layers', 'flash_attn', 'type_k', 'type_v')
+
+# lscpu includes live clock readings; they are telemetry, not CPU identity.
+VOLATILE_CPU_FIELDS = {'CPU(s) scaling MHz', 'CPU MHz'}
+
+def cpu_control(path):
+    lines = []
+    for line in path.read_text().splitlines():
+        key, sep, value = line.partition(':')
+        if sep and key.strip() in VOLATILE_CPU_FIELDS:
+            continue
+        lines.append(f'{key.strip()}: {value.strip()}' if sep else line.strip())
+    return lines
 
 def load(folder):
     if not (folder / 'COMPLETE').exists():
@@ -32,8 +46,16 @@ def main():
     dirs = [args.before, args.after] + ([args.before_repeat] if args.before_repeat else [])
     for control in CONTROLS:
         for folder in dirs[1:]:
-            if (dirs[0] / control).read_bytes() != (folder / control).read_bytes():
-                raise SystemExit(f'Unmatched control {control}: {folder}')
+            a, b = dirs[0] / control, folder / control
+            if a.read_bytes() == b.read_bytes():
+                continue
+            if control == 'cpu.txt':
+                stable_a, stable_b = cpu_control(a), cpu_control(b)
+                if stable_a == stable_b:
+                    print(f'Note: ignoring live CPU frequency/formatting changes: {folder}', file=sys.stderr)
+                    continue
+                print('\n'.join(difflib.unified_diff(stable_a, stable_b, fromfile=str(a), tofile=str(b), lineterm='')), file=sys.stderr)
+            raise SystemExit(f'Unmatched control {control}: {folder}')
     data = [load(d) for d in dirs]
     if any(set(d) != set(data[0]) for d in data[1:]):
         raise SystemExit('Test case mismatch')
