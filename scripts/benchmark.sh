@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/common.sh"
-resolve_cuda
 variant=${1:-stock}
-case "$variant" in stock|mmq|cublas) ;; *) echo 'Invalid variant' >&2; exit 2;; esac
+case "$variant" in stock|mmq|cublas|stock-cuda12|pascal-mmq) ;; *) echo 'Invalid variant' >&2; exit 2;; esac
 label=${2:-$variant-$(date -u +%Y%m%dT%H%M%SZ)}
 [[ "$label" =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
 build="$WORK/build-$variant"
 bench="$build/bin/llama-bench"
 [[ -x "$bench" ]] || { echo "Run bash scripts/build.sh $variant first" >&2; exit 1; }
+# Record the build compiler rather than an unrelated nvcc on PATH.
+compiler=$(sed -n 's/^CMAKE_CUDA_COMPILER:[^=]*=//p' "$build/CMakeCache.txt")
+[[ -n "$compiler" && -x "$compiler" ]] || { echo 'Build compiler unavailable; rebuild first' >&2; exit 1; }
+case "$variant" in
+  stock-cuda12|pascal-mmq) export CUDA12_CUDACXX="$compiler";;
+  *) export CUDACXX="$compiler";;
+esac
+resolve_variant_cuda "$variant"
+if [[ -f "$build/cuda-version.txt" ]] && ! diff -q "$build/cuda-version.txt" <("$CUDACXX" --version) >/dev/null; then
+  echo 'CUDA compiler changed since build; rebuild before benchmarking' >&2; exit 1
+fi
 [[ $(cat "$build/source-revision") == $(cat "$WORK/llama-revision") ]] || exit 1
 (cd "$MODELS" && sha256sum -c SHA256SUMS)
 out="$ROOT/results/$label"
@@ -17,7 +27,7 @@ nvidia-smi -q > "$out/gpu-before.txt"
 nvidia-smi --query-gpu=name,uuid,driver_version,memory.total --format=csv,noheader > "$out/gpu-identity.txt"
 lscpu > "$out/cpu.txt"
 uname -a > "$out/kernel.txt"
-nvcc --version > "$out/cuda.txt"
+"$CUDACXX" --version > "$out/cuda.txt"
 cp "$build/source-revision" "$out/source-revision"
 cp "$MODELS/SHA256SUMS" "$MODELS/revision" "$build/CMakeCache.txt" "$out/"
 printf '%s\n' "$variant" > "$out/variant"

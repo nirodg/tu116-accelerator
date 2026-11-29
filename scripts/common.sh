@@ -46,3 +46,23 @@ resolve_cuda() {
   export PATH="$dir:$PATH"
   printf 'CUDA compiler: %s\n' "$CUDACXX" >&2
 }
+
+# Explicitly isolate CUDA 12 experiments from the default toolkit.
+resolve_variant_cuda() {
+  case "$1" in
+    stock-cuda12|pascal-mmq)
+      export CUDACXX="${CUDA12_CUDACXX:-/usr/local/cuda-12.9/bin/nvcc}"
+      if [[ ! -x "$CUDACXX" ]]; then
+        echo 'CUDA 12.9 required; install cuda-toolkit-12-9 or set CUDA12_CUDACXX=/absolute/path/to/nvcc' >&2
+        return 1
+      fi
+      resolve_cuda
+      export CUDACXX="$(readlink -f "$CUDACXX")"
+      "$CUDACXX" --version | grep -q 'release 12\.' || { echo 'Expected CUDA 12.x' >&2; return 1; }
+      local toolkit
+      toolkit=$(dirname "$(dirname "$CUDACXX")")
+      export LD_LIBRARY_PATH="$toolkit/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+      ;;
+    *) resolve_cuda ;;
+  esac
+}

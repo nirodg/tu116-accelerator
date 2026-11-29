@@ -36,6 +36,16 @@ Setup pins llama.cpp HEAD and Hugging Face model revision on first use; set `LLA
 
 Bench tests use synthetic tokens, not real user prompts. pp = prompt processing; tg = token generation. Compare like-for-like only. Do not equate pp with tg. A/B/A helps identify thermal drift. Verify stderr confirms GPU offload and no CPU fallback, and check telemetry. The comparison rejects common mismatches but is not a comprehensive correctness or significance test.
 
+## Pascal kernel experiment (GTX 16 series)
+
+The pinned llama.cpp revision recommends compiling with CUDA 12 and `61-virtual;80-virtual` plus forced MMQ for Turing devices lacking tensor cores. CUDA 13 cannot compile compute_61. Install the toolkit-only package `cuda-toolkit-12-9` from NVIDIA after checking the package transaction for driver changes. Do not install the driver-containing CUDA metapackage. Keep CUDA 13 and the current driver. For a non-default CUDA 12 installation, set CUDA12_CUDACXX to the absolute path of its nvcc.
+
+```bash
+./scripts/ab.sh pascal-mmq
+```
+
+This builds stock-cuda12 (SM75) and pascal-mmq (61-virtual;80-virtual, forced MMQ) in separate directories and runs A/B/A using the same CUDA 12 compiler, models and parameters. The comparison continues rejecting different CUDA versions. This measures the combined architecture/forced-MMQ change, not architecture alone. Compare with CUDA 13 results descriptively; cross-toolkit differences are not isolated kernel improvements. No speedup is guaranteed. CUDA 12 builds are not yet validated on the target GPU.
+
 ## Publish privately
 
 With GitHub CLI installed and authenticated (`gh auth login`), run from this directory:
