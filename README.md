@@ -71,6 +71,8 @@ Uses the same model/checksums and CUDA 12 compiler, builds llama-perplexity as n
 
 Collects separate PP512 and TG256 Nsight Systems traces for stock-cuda12 and pascal-mmq. The existing binaries and model files are reused; no driver, clock, or source changes. NSYS can override the profiler executable; PROFILE_REPS defaults to 3. Upload or inspect the generated summary.txt first; full .nsys-rep, raw reports and logs remain local. See https://docs.nvidia.com/nsight-systems/UserGuide/ for trace interpretation.
 
+If report extraction fails, resume with `./scripts/profile.sh Q4_0 results/<timestamp>-profile-Q4_0`. Existing traces are reused after checking model, source, binary, compiler, profiler and arguments. Statistics are regenerated with `--force-export=true` to avoid stale SQLite exports. Missing traces are collected; existing trace files are not overwritten. If a trace is corrupt, use a new run directory. Resume may span different GPU conditions, so treat timings as diagnostic.
+
 Node-level graph tracing captures individual GPU kernels but adds overhead. Captures include startup, model load, warmup and timed repetitions; phase-specific summaries are diagnostic, not steady-state throughput measurements. API durations and GPU durations can overlap and must not be added as wall time. Use the timeline to isolate steady-state decode; use Nsight Compute only after identifying hot kernels. Missing GPU traces or unsupported reports are blockers, not zero-duration results.
 
 ## Publish privately
