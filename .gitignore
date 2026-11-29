@@ -1,0 +1,8 @@
+/work/
+/models/
+/results/
+/.venv/
+__pycache__/
+*.gguf
+*.log
+.env

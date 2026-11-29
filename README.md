@@ -1,0 +1,51 @@
+# TU116-Accelerator
+
+A reproducible, text-only inference optimization lab for GTX 1660 6 GB (SM 7.5), Threadripper 1920X and 128 GB RAM. Target: [ggml-org/Qwen3.5-0.8B-GGUF](https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF). Multi-agent orchestration is explicitly parked. No driver, firmware, VBIOS, clock or boot modifications.
+
+## Prerequisites (Ubuntu/Linux)
+
+Use a working NVIDIA driver and CUDA development toolkit supporting SM 7.5 (`nvidia-smi`, `nvcc`); CUDA 12.x is a sensible starting point. Install build dependencies if missing:
+
+```bash
+sudo apt update
+sudo apt install git cmake ninja-build build-essential curl python3 pciutils libcurl4-openssl-dev
+```
+
+Install CUDA toolkit from NVIDIA's distribution-specific instructions if `nvcc` is absent; avoid blindly replacing a working driver. CMake/compiler versions must meet the chosen llama.cpp revision. For custom CUDA install, put its bin directory on PATH or set CUDACXX. Stop other inference workloads and keep the same GPU, power settings and cooling for each run. Allow several GB for models and builds.
+
+## Quick start
+
+```bash
+bash scripts/setup.sh
+bash scripts/benchmark.sh stock before
+bash scripts/build.sh mmq
+bash scripts/benchmark.sh mmq after
+python3 scripts/compare.py results/before results/after
+```
+
+Recommended controlled A/B/A trial (stock → forced MMQ → stock):
+
+```bash
+bash scripts/ab.sh mmq
+bash scripts/ab.sh cublas
+```
+
+MMQ and cuBLAS are alternative existing llama.cpp kernel-selection policies, NOT new custom kernels. Their benefits are unknown; they may be slower or identical. BF16 is a control, not a native TU116 acceleration path. A separate FP16 variant and custom kernels come after profiling.
+
+Setup pins llama.cpp HEAD and Hugging Face model revision on first use; set `LLAMA_REF` before the first setup to use a specific revision. Model files are downloaded once and verified by local SHA256 on subsequent runs. To share exact reproduction, share the revision and checksum files, not the weights. The local SHA256 is not an upstream authenticity check. Both variants use the exact same source, SM75, prompt sizes, generation lengths, thread count and quantization. `JOBS`, `THREADS`, `PROMPTS`, `GEN`, `REPS`, `CUDA_VISIBLE_DEVICES` are configurable; keep benchmark settings constant. Results include JSON, GPU telemetry, driver/toolkit, build flags, model hashes and provenance. Data is ignored by git by default.
+
+Bench tests use synthetic tokens, not real user prompts. pp = prompt processing; tg = token generation. Compare like-for-like only. Do not equate pp with tg. A/B/A helps identify thermal drift. Verify stderr confirms GPU offload and no CPU fallback, and check telemetry. The comparison rejects common mismatches but is not a comprehensive correctness or significance test.
+
+## Publish privately
+
+With GitHub CLI installed and authenticated (`gh auth login`), run from this directory:
+
+```bash
+bash scripts/publish-private.sh
+```
+
+This creates a **private** repository under the authenticated account and pushes only project source, docs and tests. It refuses to use an existing origin. Review staged files if publishing from an existing git working tree; prefer a fresh extracted copy. Models, outputs and toolchains remain local.
+
+## Research
+
+See [research plan](docs/research.md). Do not claim a speedup until it is reproduced on the actual GPU and numerical correctness is checked. Baseline/after framework is ready, but no GPU measurements have been taken in the authoring environment.

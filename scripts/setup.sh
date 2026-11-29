@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+source "$(dirname "$0")/common.sh"
+for cmd in git cmake ninja curl python3 nvidia-smi nvcc sha256sum; do
+  command -v "$cmd" >/dev/null || { echo "Missing $cmd; see README prerequisites" >&2; exit 1; }
+done
+nvidia-smi --query-gpu=name,compute_cap,memory.total,driver_version --format=csv
+nvcc --version
+if [[ ! -d "$SRC/.git" ]]; then git clone https://github.com/ggml-org/llama.cpp.git "$SRC"; fi
+if [[ ! -f "$WORK/llama-revision" ]]; then
+  git -C "$SRC" checkout --detach "${LLAMA_REF:-HEAD}"
+  git -C "$SRC" rev-parse HEAD > "$WORK/llama-revision"
+fi
+[[ $(git -C "$SRC" rev-parse HEAD) == $(cat "$WORK/llama-revision") ]] || { echo 'Source revision differs from lock' >&2; exit 1; }
+if [[ ! -f "$MODELS/revision" ]]; then
+  curl -fsSL --retry 3 "https://huggingface.co/api/models/$REPO" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])' > "$MODELS/revision.tmp"
+  mv "$MODELS/revision.tmp" "$MODELS/revision"
+fi
+revision=$(cat "$MODELS/revision")
+for q in "${QUANTS[@]}"; do
+  name="Qwen3.5-0.8B-$q.gguf"
+  if [[ ! -f "$MODELS/$name" ]]; then
+    curl -fL --retry 3 --continue-at - "https://huggingface.co/$REPO/resolve/$revision/$name" -o "$MODELS/$name.part"
+    mv "$MODELS/$name.part" "$MODELS/$name"
+  fi
+  [[ $(head -c 4 "$MODELS/$name") == GGUF ]] || { echo "Invalid GGUF: $name" >&2; exit 1; }
+done
+(cd "$MODELS" && if [[ -f SHA256SUMS ]]; then sha256sum -c SHA256SUMS; else sha256sum Qwen3.5-0.8B-*.gguf > SHA256SUMS; fi)
+bash "$ROOT/scripts/build.sh" stock
+printf '\nSetup complete. Run bash scripts/benchmark.sh stock\n'

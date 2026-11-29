@@ -1,0 +1,11 @@
+# Research plan
+
+- P0: run stock Q4_0/Q8_0/BF16; record PP and TG separately. Verify all model layers are offloaded. Inspect actual clock, utilization, VRAM and power logs.
+- P1: run A/B/A for forced MMQ and forced cuBLAS. Keep graph and attention settings constant. Accept a change only if gains exceed ordinary variance and remain reproducible across reruns. Aim for at least 60 generated tokens/s (unmeasured goal, not a promise).
+- P2: inspect [gtx16-fp16](https://github.com/alexsorokoletov/gtx16-fp16). Reproduce its upstream matrix benchmarks in an isolated environment, pin its commit, review its license before reusing code. Compare FP16 packed HFMA2 to cuBLAS with matched accumulation precision. Do not treat microbenchmark gains as LLM gains.
+- P3: profile hot kernels with Nsight Systems/Compute if supported by the installed toolkit. Inspect ggml CUDA paths for SM75 and verify actual SASS; avoid assuming HMMA is being used/emulated. Measure GPU launch overhead, dequantization, matmul, recurrent/attention paths and memory bandwidth. Investigate FP16 conversion separately (TU116 lacks native BF16).
+- P4: implement a narrow kernel patch only after identifying a bottleneck. Use an isolated source worktree and separate build; extend the harness to record patch hash and parent revision. Preserve stock artifacts. No code patch has been applied in this initial kit.
+- P5: compare candidate with same quantization and baseline revision. Run deterministic prompts and compare logits within agreed tolerance; evaluate perplexity and task accuracy on fixed text corpus; check NaN/Inf, crashes, GPU errors and sustained throughput. Do not ship a speed-only result. A/B/A should be repeated and quality gate must pass.
+- P6: add real server latency and concurrent-worker tests after single-request performance is understood. Router and multi-agent orchestration are postponed until GPU study is complete.
+
+References: [llama.cpp build options](https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md), [llama-bench](https://github.com/ggml-org/llama.cpp/tree/master/tools/llama-bench), [original GPU unlock research](https://github.com/Zagitta/gpu-unlock) (not applicable to TU116 Tensor Core throughput).
