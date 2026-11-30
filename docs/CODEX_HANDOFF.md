@@ -116,23 +116,24 @@ Although its first launch took the fallback path, the follow-up first-32
 report `results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp-first32.ncu-repz`
 shows the pair path active at matching launch 2. That launch has 12 dynamic
 `IDP.4A` instructions, including the second dot; launch 1 has only four. The
-The baseline launch-2 report now exists. Compared with candidate, baseline
-had 0.62 vs 0.85 eligible warps/scheduler, 234 vs 193 long-scoreboard samples,
-but lower long-scoreboard cycles per instruction (9.94 vs 12.60) and fewer
-warp cycles per issued instruction (19.01 vs 21.02). Candidate and baseline
-both executed 28,672 dynamic IDP.4A instructions; total instructions differed
-by -0.46%. The signal is mixed, so do not yet conclude that the optimization
-improves the kernel. Capture the first 32 matching launches on baseline to
-compare candidate/baseline across layers; the exact command is at the end of
-the Q4 probe section in `docs/research.md`.
+The matched baseline first-32 report is now available at
+`results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-first32.ncu-repz`.
+Across 16 matched pair-active launches (candidate launches 2, 4, ..., 32),
+the candidate preserves dynamic IDP.4A work and averages +23.7% eligible
+warps/scheduler, +28.7% issued warps/scheduler, -10.9% long-scoreboard
+cycles/instruction, and -10.6% warp cycles/issued instruction, with no local
+spills. These are profiling samples, not independent timing data; end-to-end
+decode gain remains under 1% (+0.785%). Retain pair-ILP as opt-in, not default.
+Full table and capture commands are in `docs/research.md`.
 
 The performance/PPL measurements still justify retaining this as an opt-in
 experiment: TG averaged +0.785%, PP512 -0.584%, PP2048 +0.662%, and the 32-chunk
 PPL values matched exactly. They do not make it a release default. The >200
 t/s project goal is already reached by Q4 two-warp small-K plus Q5 output
-shadow. Next, compare the 32 matched launch counters, then decide whether
-another instruction schedule is justified; keep all existing winning builds
-intact.
+shadow. Next, use the aligned NCU evidence to select one instruction-schedule
+variant for a separate isolated worktree, then run the established decode,
+prefill, and PPL comparison. Do not update the installed/current kernel or
+reboot; neither is needed for this work.
 
 ## Agent execution contract
 

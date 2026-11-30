@@ -534,13 +534,9 @@ launch 2 is in
 | Memory Throughput | 132.52 GB/s | 146.68 GB/s | +10.7% |
 | Local memory spills | 0 | 0 | none |
 
-The pair path executes and conserves total dynamic dot work. Scheduler metrics
-are mixed: more eligible/issued warps and fewer long-scoreboard samples, but
-more long-scoreboard cycles per instruction and more warp cycles per issued
-instruction. Treat this single matched launch as inconclusive. Compare the
-full set of 32 matching baseline launches against the candidate report before
-deciding whether ILP helps across layers. The first-32 candidate capture
-command was:
+The pair path executes and conserves total dynamic dot work. This single
+matched launch has mixed scheduler metrics, so it is not sufficient to decide
+whether ILP helps across layers. The first-32 candidate capture command was:
 
 ```bash
 mkdir -p results/20261130T-q4-pair-ilp/ncu
@@ -558,7 +554,7 @@ sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
   -fa auto -p 0 -n 1 -r 1 -o json
 ```
 
-Capture the first 32 matching launches in baseline to align each with the
+The baseline first-32 capture used this command to align launches with the
 candidate report:
 
 ```bash
@@ -576,7 +572,37 @@ sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
   -fa auto -p 0 -n 1 -r 1 -o json
 ```
 
-Next: compare all 32 matched launch reports. Only after the pair-path counters
-are understood should we tune the instruction schedule. The already reached
->200 t/s project goal comes from the accepted Q4 two-warp/Q5-shadow
-configuration, independent of this opt-in sub-1% Q4 probe.
+The baseline first-32 report is now available at
+`results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-first32.ncu-repz`.
+Matching candidate and baseline launches by order gives 16 pair-active
+candidate launches (2, 4, ..., 32); these all execute the paired path, while
+the odd launches take the fallback. The table reports means across those 16
+matched pair-active launches:
+
+| NCU metric | Baseline | Pair-ILP | Change |
+|---|---:|---:|---:|
+| Dynamic IDP.4A executions | 28,672 | 28,672 | same dot work |
+| Instructions Executed | 880,640 | 876,544 | -0.465% |
+| Eligible warps per scheduler | 0.643 | 0.796 | +23.7% |
+| Issued warps per scheduler | 0.309 | 0.398 | +28.7% |
+| Stall Long Scoreboard (cycles/instruction) | 13.841 | 12.326 | -10.9% |
+| Long-scoreboard not-issued samples | 225.69 | 214.56 | -4.9% |
+| Warp Cycles Per Issued Instruction | 23.311 | 20.831 | -10.6% |
+| Max Bandwidth | 82.378% | 87.504% | +5.13 pp |
+| Memory Throughput | 136.57 GB/s | 145.60 GB/s | +6.61% |
+| Mem Busy | 26.222% | 28.321% | +2.10 pp |
+| Local memory spills | 0 | 0 | none |
+
+The aligned multi-launch averages support the latency-hiding hypothesis:
+eligible/issued warps rise, and scoreboard and warp-cycles-per-issued-
+instruction metrics fall. Dynamic dot work is unchanged and there are no
+local-memory spills. These are Nsight profiling samples, not independent
+timing runs; the full-model decode improvement remains small (+0.785%). Keep
+pair-ILP opt-in and do not make it the default. The already reached >200 t/s
+project goal comes from the accepted Q4 two-warp/Q5-shadow configuration,
+independent of this probe.
+
+Next: use this evidence to choose one instruction-scheduling variant for a
+separate isolated worktree, then compare it with the preserved baseline using
+the established decode, prefill, and PPL checks. No installed kernel update or
+reboot is needed.
