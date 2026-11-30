@@ -204,3 +204,9 @@ checkout defaults to the validated llama.cpp revision unless `LLAMA_REF` is
 explicitly set. Recommended GTX 16 setup is `bash scripts/setup.sh pascal-mmq`;
 this requires CUDA 12.x and does not install or change the driver. The server
 quickstart binds to `127.0.0.1`.
+
+The setup script requires `nvcc`; it does not install CUDA. The README now
+provides the manual Ubuntu 24.04 x86_64 CUDA 12.9 repository/package commands,
+selecting `cuda-toolkit-12-9` rather than a package that also installs the
+driver. NVIDIA's Ubuntu install flow includes a reboot step. Do not install or
+reboot on the current machine without the user's explicit approval.

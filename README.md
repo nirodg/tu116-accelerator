@@ -16,7 +16,7 @@ This project profiles and tunes [llama.cpp](https://github.com/ggml-org/llama.cp
 
 ### 1. Check prerequisites
 
-You need Linux, an NVIDIA GPU with a working driver, CUDA Toolkit 12.x, and the usual build tools. For the measured GTX 16 configuration, CUDA 12.9 is the tested toolkit. The project does not install or change your NVIDIA driver.
+You need Linux, an NVIDIA GPU with a working driver, CUDA Toolkit 12.x, and the usual build tools. For the measured GTX 16 configuration, CUDA 12.9 is the tested toolkit. `scripts/setup.sh` checks for CUDA; it does not install CUDA or change your driver.
 
 On Ubuntu, install build tools if they are missing:
 
@@ -24,7 +24,17 @@ On Ubuntu, install build tools if they are missing:
 sudo apt install git cmake ninja-build build-essential curl python3 libcurl4-openssl-dev
 ```
 
-Install CUDA Toolkit from [NVIDIA's CUDA guide](https://developer.nvidia.com/cuda-downloads) if `nvcc` is not already available. Keep your existing working driver.
+If you are on Ubuntu 24.04 x86_64 and CUDA 12.9 is missing, install the toolkit from NVIDIA's repository, then verify `nvcc`. These are manual system package commands; review the apt transaction before accepting it:
+
+```bash
+curl -fLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
+sudo dpkg -i cuda-keyring_1.1-1_all.deb
+sudo apt-get update
+sudo apt-get install cuda-toolkit-12-9
+/usr/local/cuda-12.9/bin/nvcc --version
+```
+
+Use the versioned `cuda-toolkit-12-9` package: NVIDIA documents it as the toolkit-only install. Avoid `cuda` and `cuda-12-9` here; those packages include driver packages. NVIDIA's Ubuntu procedure includes a reboot step, so plan the installation for a time when a reboot is acceptable. See the [CUDA 12.9 Ubuntu installation guide](https://docs.nvidia.com/cuda/archive/12.9.0/cuda-installation-guide-linux/index.html) and its [package descriptions](https://docs.nvidia.com/cuda/archive/12.9.0/cuda-installation-guide-linux/index.html).
 
 ### 2. Clone and build
 
