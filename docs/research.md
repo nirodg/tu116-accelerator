@@ -554,59 +554,6 @@ sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
   -fa auto -p 0 -n 1 -r 1 -o json
 ```
 
-The baseline first-32 capture used this command to align launches with the
-candidate report:
-
-```bash
-sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
-  /usr/local/cuda-12.9/bin/ncu \
-  --section SchedulerStats --section WarpStateStats \
-  --section InstructionStats --section MemoryWorkloadAnalysis \
-  --kernel-name-base demangled \
-  --kernel-name 'regex:.*mul_mat_vec_q<\(ggml_type\)2, \(int\)1, \(bool\)1, \(bool\)0, \(bool\)0>.*' \
-  --launch-count 32 \
-  --export results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-first32 \
-  --force-overwrite \
-  work/build-tu116-exp-q4-2warp-q5-1warp-correct/bin/llama-bench \
-  -m models/Qwen3.5-0.8B-Q4_0.gguf -ngl 99 -t 8 -b 512 -ub 512 \
-  -fa auto -p 0 -n 1 -r 1 -o json
-```
-
-The baseline first-32 report is now available at
-`results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-first32.ncu-repz`.
-Matching candidate and baseline launches by order gives 16 pair-active
-candidate launches (2, 4, ..., 32); these all execute the paired path, while
-the odd launches take the fallback. The table reports means across those 16
-matched pair-active launches:
-
-| NCU metric | Baseline | Pair-ILP | Change |
-|---|---:|---:|---:|
-| Dynamic IDP.4A executions | 28,672 | 28,672 | same dot work |
-| Instructions Executed | 880,640 | 876,544 | -0.465% |
-| Eligible warps per scheduler | 0.643 | 0.796 | +23.7% |
-| Issued warps per scheduler | 0.309 | 0.398 | +28.7% |
-| Stall Long Scoreboard (cycles/instruction) | 13.841 | 12.326 | -10.9% |
-| Long-scoreboard not-issued samples | 225.69 | 214.56 | -4.9% |
-| Warp Cycles Per Issued Instruction | 23.311 | 20.831 | -10.6% |
-| Max Bandwidth | 82.378% | 87.504% | +5.13 pp |
-| Memory Throughput | 136.57 GB/s | 145.60 GB/s | +6.61% |
-| Mem Busy | 26.222% | 28.321% | +2.10 pp |
-| Local memory spills | 0 | 0 | none |
-
-The aligned multi-launch averages support the latency-hiding hypothesis:
-eligible/issued warps rise, and scoreboard and warp-cycles-per-issued-
-instruction metrics fall. Dynamic dot work is unchanged and there are no
-local-memory spills. These are Nsight profiling samples, not independent
-timing runs; the full-model decode improvement remains small (+0.785%). Keep
-pair-ILP opt-in and do not make it the default. The already reached >200 t/s
-project goal comes from the accepted Q4 two-warp/Q5-shadow configuration,
-independent of this probe.
-
-Next: use this evidence to choose one instruction-scheduling variant for a
-separate isolated worktree, then compare it with the preserved baseline using
-the established decode, prefill, and PPL checks. No installed kernel update or
-reboot is needed.
-
 ### TU116 Q4 pair-ILP split-accumulator follow-up (2026-11-30)
 
 Hypothesis: the paired helper computes two independent dot results, but both
@@ -707,3 +654,113 @@ sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
   -m models/Qwen3.5-0.8B-Q4_0.gguf -ngl 99 -t 8 -b 512 -ub 512 \
   -fa auto -p 0 -n 1 -r 1 -o json
 ```
+
+### Qwen3.5 4B Q4_K_M benchmark (2026-11-30)
+
+The user requested a benchmark of
+[`Jackrong/Qwen3.5-4B-Claude-4.6-Opus-Reasoning-Distilled-GGUF`](https://huggingface.co/Jackrong/Qwen3.5-4B-Claude-4.6-Opus-Reasoning-Distilled-GGUF)
+as a possible model for a downstream MoE agent. The repository revision used
+was `cd70250b528abda79bc0390af5031c40e0a73edc`; the downloaded file was
+`Qwen3.5-4B.Q4_K_M.gguf`, SHA256
+`e1a4a9886699fecb153747ae97aeb413a7e6bd69da80037aa66cef9a3c656d85`.
+Weights remain under the ignored `models/benchmarks/` tree and are not tracked.
+The loader identifies the model as `qwen35 4B Q4_K - Medium`, with
+4,205,751,296 parameters and 2,696,546,304 model bytes.
+
+Compared the unchanged `stock-cuda12` build (CUDA 12.9, SM75, forced MMQ off)
+against the unchanged `pascal-mmq` build (same source and CUDA compiler,
+`61-virtual;80-virtual`, forced MMQ on). Both use pinned llama.cpp revision
+`918fe468dbaae80bcdaf975c1b368023f2578ead`, full GPU offload (`-ngl 99`),
+8 CPU threads, batch and ubatch 512, and Flash Attention auto. Each capture
+used `-p 512,2048 -n 256 -r 3`, yielding PP512, PP2048, and TG256 rows. Run
+order was A1/B1/A2/B2/A3/B3, where A is stock-cuda12 and B is pascal-mmq.
+The table uses the mean of the three per-capture `avg_ts` values for each
+metric; ranges show those three capture means.
+
+| Metric | Stock CUDA 12 | Pascal PTX + forced MMQ | Change | Capture-mean range (A / B) |
+|---|---:|---:|---:|---:|
+| PP512 | 255.525 t/s | 895.994 t/s | +250.65% | 255.160–256.214 / 880.797–909.184 |
+| PP2048 | 250.708 t/s | 866.410 t/s | +245.58% | 249.972–251.787 / 852.309–874.853 |
+| TG256 | 50.800 t/s | 48.141 t/s | -5.23% | 50.494–50.998 / 47.830–48.491 |
+
+The large prefill difference reproduces the project's Pascal-PTX/forced-MMQ
+advantage on this model. Decode is modestly slower with that policy. This is a
+comparison of two upstream build policies, not evidence for the custom Q4_0
+or Q5_0 kernels: Q4_K_M uses different quantized matrix paths. Do not claim a
+custom-kernel speedup from these measurements.
+
+The desktop was left running. Before the run, GPU utilization fluctuated around
+16–19%, with Artcraft using about 200 MiB; benchmark telemetry records 258
+samples and the expected near-100% utilization while llama-bench was active.
+This activity is a measurement caveat, though the three-capture ranges are
+well separated for PP and TG. No user process was stopped and no system,
+driver, clock, or installed kernel was changed. Raw JSON, stderr, build caches,
+source revisions, executable hashes, GPU snapshots, and telemetry are in
+`results/20261130T-qwen35-4b-q4km/paired-matrix/`.
+
+A Jinja chat-template smoke using the existing project-best CLI build completed
+a concise C assignment-vs-comparison explanation and corrected code at
+46.7 generated tok/s. The initial 128-token smoke had cut off its response;
+the follow-up used a 512-token allowance and completed. This is a loader,
+template, and single-task sanity check, not a broad quality or tool-use
+evaluation. Its transcript is in
+`results/20261130T-qwen35-4b-q4km/chat-smoke-complete.log`.
+
+Next work for the 4B agent-model candidate is a small fixed task set that
+checks answer correctness, structured output, and tool-call behavior, plus a
+context-length and memory-fit check. Keep those results separate from the
+synthetic throughput table. The project-wide >200 t/s Qwen3.5-0.8B Q4_0 goal
+remains reached; this new model has not changed or replaced that result.
+
+The baseline first-32 capture used this command to align launches with the
+candidate report:
+
+```bash
+sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
+  /usr/local/cuda-12.9/bin/ncu \
+  --section SchedulerStats --section WarpStateStats \
+  --section InstructionStats --section MemoryWorkloadAnalysis \
+  --kernel-name-base demangled \
+  --kernel-name 'regex:.*mul_mat_vec_q<\(ggml_type\)2, \(int\)1, \(bool\)1, \(bool\)0, \(bool\)0>.*' \
+  --launch-count 32 \
+  --export results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-first32 \
+  --force-overwrite \
+  work/build-tu116-exp-q4-2warp-q5-1warp-correct/bin/llama-bench \
+  -m models/Qwen3.5-0.8B-Q4_0.gguf -ngl 99 -t 8 -b 512 -ub 512 \
+  -fa auto -p 0 -n 1 -r 1 -o json
+```
+
+The baseline first-32 report is now available at
+`results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-first32.ncu-repz`.
+Matching candidate and baseline launches by order gives 16 pair-active
+candidate launches (2, 4, ..., 32); these all execute the paired path, while
+the odd launches take the fallback. The table reports means across those 16
+matched pair-active launches:
+
+| NCU metric | Baseline | Pair-ILP | Change |
+|---|---:|---:|---:|
+| Dynamic IDP.4A executions | 28,672 | 28,672 | same dot work |
+| Instructions Executed | 880,640 | 876,544 | -0.465% |
+| Eligible warps per scheduler | 0.643 | 0.796 | +23.7% |
+| Issued warps per scheduler | 0.309 | 0.398 | +28.7% |
+| Stall Long Scoreboard (cycles/instruction) | 13.841 | 12.326 | -10.9% |
+| Long-scoreboard not-issued samples | 225.69 | 214.56 | -4.9% |
+| Warp Cycles Per Issued Instruction | 23.311 | 20.831 | -10.6% |
+| Max Bandwidth | 82.378% | 87.504% | +5.13 pp |
+| Memory Throughput | 136.57 GB/s | 145.60 GB/s | +6.61% |
+| Mem Busy | 26.222% | 28.321% | +2.10 pp |
+| Local memory spills | 0 | 0 | none |
+
+The aligned multi-launch averages support the latency-hiding hypothesis:
+eligible/issued warps rise, and scoreboard and warp-cycles-per-issued-
+instruction metrics fall. Dynamic dot work is unchanged and there are no
+local-memory spills. These are Nsight profiling samples, not independent
+timing runs; the full-model decode improvement remains small (+0.785%). Keep
+pair-ILP opt-in and do not make it the default. The already reached >200 t/s
+project goal comes from the accepted Q4 two-warp/Q5-shadow configuration,
+independent of this probe.
+
+Next: use this evidence to choose one instruction-scheduling variant for a
+separate isolated worktree, then compare it with the preserved baseline using
+the established decode, prefill, and PPL checks. No installed kernel update or
+reboot is needed.

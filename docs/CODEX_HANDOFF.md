@@ -116,7 +116,7 @@ Although its first launch took the fallback path, the follow-up first-32
 report `results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp-first32.ncu-repz`
 shows the pair path active at matching launch 2. That launch has 12 dynamic
 `IDP.4A` instructions, including the second dot; launch 1 has only four. The
-The matched baseline first-32 report is now available at
+matched baseline first-32 report is now available at
 `results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-first32.ncu-repz`.
 Across 16 matched pair-active launches (candidate launches 2, 4, ..., 32),
 the candidate preserves dynamic IDP.4A work and averages +23.7% eligible
@@ -150,12 +150,47 @@ pair-ILP at 18.7591 +/- 0.63368. Reject the change; details and generated PTX
 are in `results/20261130T-q4-pair-interleave/`.
 
 The unprivileged Nsight Compute attempt failed with `ERR_NVGPUCTRPERM`; no
-system or driver changes were made. Next, run the sudo NCU command in
-`docs/research.md` to profile candidate launch 2 and check actual SM75 SASS
-plus scoreboard counters. Avoid another schedule variant until that
-kernel-level check is complete. Do not update the installed/current kernel or
-reboot; neither is needed for this work.
+system or driver changes were made. The authorized sudo captures and matched
+first-32 baseline/candidate analysis are now complete. Avoid another schedule
+variant without a new bottleneck hypothesis. Do not update the installed/current
+kernel or reboot; neither is needed for this work.
 
 ## Agent execution contract
 
 Proceed autonomously on safe repository-local read/build/test/profile tasks. Prefer direct implementation and measurements over more speculative plans. If a necessary tool is missing, first check installed paths and report blockers rather than changing system packages/security settings. Make one hypothesis at a time; save failed experiments too. Keep work recoverable: record exact commands, paths, revision, patch, results and next step. Do not ask for routine approvals for safe local changes, but respect sandbox constraints and obtain user approval for system changes, destructive actions or pushing. At the end of each work unit provide actual findings, files changed, tests run, unresolved risks and the next runnable command. Do not switch to multi-agent architecture or new GPU research without user direction.
+
+## Continuation update — 2026-11-30
+
+The latest baseline NCU capture is
+`results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-first32.ncu-repz` (capture
+at 15:12 UTC); its matched summary was written later. The kernel investigation
+is complete for the current Q4 pair-ILP question. Retain pair-ILP as opt-in;
+do not change the installed/current kernel or reboot.
+
+At the user's request, benchmarked
+`Jackrong/Qwen3.5-4B-Claude-4.6-Opus-Reasoning-Distilled-GGUF:Q4_K_M` as a
+possible model for a downstream MoE agent. The pinned HF revision is
+`cd70250b528abda79bc0390af5031c40e0a73edc`; model SHA256 is
+`e1a4a9886699fecb153747ae97aeb413a7e6bd69da80037aa66cef9a3c656d85`. The
+weights live under ignored `models/benchmarks/` and remain out of Git.
+
+Three alternating captures compared the unchanged CUDA 12.9 stock-SM75 build
+to the unchanged Pascal-PTX/forced-MMQ build on the pinned upstream revision.
+Means were PP512 255.525 → 895.994 t/s (+250.65%), PP2048 250.708 → 866.410
+t/s (+245.58%), and TG256 50.800 → 48.141 t/s (-5.23%). This is an upstream
+build-policy comparison, not a custom Q4_0 kernel result. A Jinja chat smoke
+completed a small C code-review task at 46.7 generated t/s; broad correctness,
+structured output, and tool-use evaluation are still pending. Exact conditions
+and the capture-mean ranges are in the final Qwen3.5 4B section of
+`docs/research.md`; raw logs are in `results/20261130T-qwen35-4b-q4km/`.
+
+`README.md` is now a public-facing project overview with benchmark rows for
+both Qwen3.5 models. The configured GitHub repository remains private; no
+visibility setting was changed. The original Qwen3.5-0.8B Q4_0 target above
+200 generated t/s remains reached and is still the project's validated
+milestone.
+
+Next: run a small fixed agent task/tool-call evaluation for the 4B model,
+including structured-output success and context/memory fit. Keep that result
+separate from synthetic llama-bench throughput. Preserve all existing builds,
+weights, benchmark data, and the pinned upstream checkout.
