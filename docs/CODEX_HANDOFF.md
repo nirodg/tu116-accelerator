@@ -194,3 +194,13 @@ Next: run a small fixed agent task/tool-call evaluation for the 4B model,
 including structured-output success and context/memory fit. Keep that result
 separate from synthetic llama-bench throughput. Preserve all existing builds,
 weights, benchmark data, and the pinned upstream checkout.
+
+The user requested a more polished, daily-use README. `README.md` now starts
+with a short local-server quickstart, exact dependency/model setup, a pinned
+4B download with checksum verification, and benchmark results for both models.
+`scripts/setup.sh [variant]` now supports the existing build variants and
+builds `llama-cli` plus `llama-server` after the benchmark binary. A fresh
+checkout defaults to the validated llama.cpp revision unless `LLAMA_REF` is
+explicitly set. Recommended GTX 16 setup is `bash scripts/setup.sh pascal-mmq`;
+this requires CUDA 12.x and does not install or change the driver. The server
+quickstart binds to `127.0.0.1`.
