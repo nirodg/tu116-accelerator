@@ -209,3 +209,20 @@ provides the manual Ubuntu 24.04 x86_64 CUDA 12.9 repository/package commands,
 selecting `cuda-toolkit-12-9` rather than a package that also installs the
 driver. NVIDIA's Ubuntu install flow includes a reboot step. Do not install or
 reboot on the current machine without the user's explicit approval.
+
+## Public release verification — 2026-11-30
+
+Before the requested `ready-to-use` tag, a detached worktree at release commit
+`0427a58` ran `JOBS=8 CUDA12_CUDACXX=/usr/local/cuda-12.9/bin/nvcc bash
+scripts/setup.sh pascal-mmq` from a clean checkout. It cloned the pinned
+llama.cpp SHA, downloaded and hash-checked the starter GGUFs, and built
+`llama-bench`, `llama-cli`, and `llama-server`. A loopback server API smoke
+returned `2 + 2 = 4`. Both downloadable patches passed `git apply --check`
+against that clean pinned source. The validation used no package installation,
+driver change, reboot, or existing build/model directory.
+
+The public tree now has an MIT `LICENSE` and third-party notices. Auditing
+tracked history found no GGUFs, benchmark traces, or secret-like tokens. An
+older handoff commit contains a machine-specific absolute path; the current
+tree is scrubbed, and history was preserved rather than rewritten under the
+no-destructive-git-operations constraint.
