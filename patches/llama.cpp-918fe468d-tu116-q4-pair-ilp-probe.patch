@@ -2,7 +2,10 @@ diff --git a/ggml/src/ggml-cuda/CMakeLists.txt b/ggml/src/ggml-cuda/CMakeLists.t
 index 00d115619..b2b10aa3e 100644
 --- a/ggml/src/ggml-cuda/CMakeLists.txt
 +++ b/ggml/src/ggml-cuda/CMakeLists.txt
-@@ -119,0 +120,33 @@ if (CUDAToolkit_FOUND)
+@@ -117,6 +117,39 @@ if (CUDAToolkit_FOUND)
+ 
+     file(GLOB   GGML_SOURCES_CUDA "*.cu")
+     file(GLOB   SRCS "template-instances/mmq*.cu")
 +
 +    # Isolated TU116 experiment: apply this compile-time knob only to MMVQ.
 +    # Keeping it file-local avoids invalidating every CUDA translation unit.
@@ -36,24 +39,48 @@ index 00d115619..b2b10aa3e 100644
 +            PROPERTIES COMPILE_DEFINITIONS "${TU116_EXPERIMENT_COMPILE_DEFINITIONS}")
 +    endif()
 +
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
+     file(GLOB   SRCS "template-instances/mmf*.cu")
+     list(APPEND GGML_SOURCES_CUDA ${SRCS})
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
 index 8bae60133..9a51f52e2 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -94,0 +95 @@
+@@ -92,6 +92,7 @@
+ #include <cstdio>
+ #include <cstdlib>
+ #include <string>
 +#include <unordered_map>
-@@ -1023,0 +1025,2 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
+ #include <vector>
+ 
+ #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+@@ -1021,10 +1022,14 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
+ 
+ // cuda buffer
+ 
 +static bool ggml_backend_buffer_is_cuda(ggml_backend_buffer_t buffer);
 +
-@@ -1027,0 +1031,2 @@ struct ggml_backend_cuda_buffer_context {
+ struct ggml_backend_cuda_buffer_context {
+     int device;
+     void * dev_ptr = nullptr;
+     std::string name;
 +    std::unordered_map<const void *, std::pair<void *, size_t>> extra_allocations;
 +    std::mutex extra_allocations_mutex;
-@@ -1034,0 +1040,4 @@ struct ggml_backend_cuda_buffer_context {
+ 
+     ggml_backend_cuda_buffer_context(int device, void * dev_ptr) :
+         device(device), dev_ptr(dev_ptr),
+@@ -1032,10 +1037,33 @@ struct ggml_backend_cuda_buffer_context {
+     }
+ 
+     ~ggml_backend_cuda_buffer_context() {
 +        ggml_cuda_set_device(device);
 +        for (const auto & allocation : extra_allocations) {
 +            CUDA_CHECK(cudaFree(allocation.second.first));
 +        }
-@@ -1038,0 +1048,19 @@ struct ggml_backend_cuda_buffer_context {
+         CUDA_CHECK(cudaFree(dev_ptr));
+     }
+ };
+ 
 +void * ggml_cuda_buffer_get_extra(ggml_backend_buffer_t buffer, const void * key, size_t size, bool * created) {
 +    GGML_ASSERT(buffer != nullptr && key != nullptr && size > 0 && created != nullptr);
 +    GGML_ASSERT(ggml_backend_buffer_is_cuda(buffer));
@@ -73,17 +100,25 @@ index 8bae60133..9a51f52e2 100644
 +    return ptr;
 +}
 +
+ static void ggml_backend_cuda_buffer_free_buffer(ggml_backend_buffer_t buffer) {
+     ggml_backend_cuda_buffer_context * ctx = (ggml_backend_cuda_buffer_context *)buffer->context;
+     delete ctx;
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
 index fad806d76..b09b80734 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -1,0 +2 @@
+@@ -1,10 +1,45 @@
+ #include "mmvq.cuh"
 +#include "cpy-utils.cuh"
-@@ -6,0 +8,3 @@
+ #include "quantize.cuh"
+ #include "unary.cuh"
+ #include "vecdotq.cuh"
+ 
+ #include <cstdint>
 +#include <cstdlib>
 +#include <cstdio>
 +#include <cstring>
-@@ -7,0 +12,31 @@
+ #include <type_traits>
 +#include <vector>
 +
 +static __global__ void q8_0_to_q5_0_shadow(const block_q8_0 * __restrict__ src,
@@ -115,7 +150,13 @@ index fad806d76..b09b80734 100644
 +    }
 +    quantize_f32_q4_0_block(values, &dst[ib]);
 +}
-@@ -35,0 +71,41 @@ typedef float (*vec_dot_q_cuda_t)(const void * __restrict__ vbq, const block_q8_
+ 
+ // only enabled on DGX Spark, where it is a gain on every type below. On the higher-bandwidth parts the kernel
+ // has little exposed latency left to hide and the extra requests cost more than they save.
+@@ -33,11 +68,56 @@ static constexpr __host__ __device__ bool mmvq_should_prefetch(ggml_type type) {
+ 
+ typedef float (*vec_dot_q_cuda_t)(const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs);
+ 
 +#if defined(GGML_CUDA_TU116_Q4_PAIR_ILP)
 +static __device__ __forceinline__ float2 vec_dot_q4_0_q8_1_pair(
 +        const void * __restrict__ w0, const block_q8_1 * __restrict__ x0,
@@ -157,19 +198,34 @@ index fad806d76..b09b80734 100644
 +}
 +#endif
 +
-@@ -39,0 +116,3 @@ static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda(ggml_type type)
+ static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda(ggml_type type) {
+     switch (type) {
+         case GGML_TYPE_Q1_0:    return vec_dot_q1_0_q8_1;
+         case GGML_TYPE_Q2_0:    return vec_dot_q2_0_q8_1;
 +#if defined(GGML_CUDA_TU116_Q4_VDR4)
 +        case GGML_TYPE_Q4_0:    return vec_dot_q4_0_q8_1_vdr4;
 +#else
-@@ -40,0 +120 @@ static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda(ggml_type type)
+         case GGML_TYPE_Q4_0:    return vec_dot_q4_0_q8_1;
 +#endif
-@@ -68,0 +149,3 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type) {
+         case GGML_TYPE_Q4_1:    return vec_dot_q4_1_q8_1;
+         case GGML_TYPE_Q5_0:    return vec_dot_q5_0_q8_1;
+         case GGML_TYPE_Q5_1:    return vec_dot_q5_1_q8_1;
+@@ -66,7 +146,11 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type) {
+     switch (type) {
+         case GGML_TYPE_Q1_0:    return VDR_Q1_0_Q8_1_MMVQ;
+         case GGML_TYPE_Q2_0:    return VDR_Q2_0_Q8_1_MMVQ;
 +#if defined(GGML_CUDA_TU116_Q4_VDR4)
 +        case GGML_TYPE_Q4_0:    return 4;
 +#else
-@@ -69,0 +153 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type) {
+         case GGML_TYPE_Q4_0:    return VDR_Q4_0_Q8_1_MMVQ;
 +#endif
-@@ -481,0 +566,35 @@ static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_d
+         case GGML_TYPE_Q4_1:    return VDR_Q4_1_Q8_1_MMVQ;
+         case GGML_TYPE_Q5_0:    return VDR_Q5_0_Q8_1_MMVQ;
+         case GGML_TYPE_Q5_1:    return VDR_Q5_1_Q8_1_MMVQ;
+@@ -479,6 +563,41 @@ static constexpr __device__ int get_mmvq_mmid_max_batch_for_device() {
+ 
+ static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_dst, mmvq_parameter_table_id table_id, bool small_k = false, bool halve_iters = false) {
+     if (table_id == MMVQ_PARAMETERS_GENERIC) {
 +#if defined(GGML_CUDA_TU116_Q5_1WARP_OUTPUT)
 +        // The Q5_0 output matvec is a four-row small-K CTA. NCU shows the
 +        // inter-warp barrier dominates issue stalls; test one warp per row.
@@ -205,7 +261,13 @@ index fad806d76..b09b80734 100644
 +            return 8;
 +        }
 +#endif
-@@ -644,0 +764,13 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
+         switch (ncols_dst) {
+             case 1:
+             case 2:
+@@ -642,6 +761,19 @@ static constexpr __host__ __device__ bool mmvq_two_rows_ncols1(ggml_type type) {
+ 
+ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
+     if (table_id == MMVQ_PARAMETERS_GENERIC || table_id == MMVQ_PARAMETERS_GCN || table_id == MMVQ_PARAMETERS_TURING || table_id == MMVQ_PARAMETERS_GB10 || table_id == MMVQ_PARAMETERS_RDNA1) {
 +#if defined(GGML_CUDA_TU116_Q4_FOUR_ROWS)
 +        if (type == GGML_TYPE_Q4_0 && ncols_dst == 1 && !small_k) {
 +            return 4;
@@ -219,7 +281,13 @@ index fad806d76..b09b80734 100644
 +            return 2;
 +        }
 +#endif
-@@ -826 +958,7 @@ static __global__ void mul_mat_vec_q(
+         switch (ncols_dst) {
+             case 1:
+                 if (small_k) {
+@@ -823,7 +955,13 @@ static __global__ void mul_mat_vec_q(
+     const block_q8_1 * y = ((const block_q8_1 *) vy) + sample_y*stride_sample_y + channel_y*stride_channel_y;
+     const int kbx_offset = sample_x*stride_sample_x + channel_x*stride_channel_x + row0*stride_row_x;
+ 
 -    for (int kbx = tid / (qi/vdr); kbx < blocks_per_row_x; kbx += blocks_per_iter) {
 +#if defined(GGML_CUDA_TU116_Q4_PAIR_ILP)
 +    constexpr bool q4_pair_ilp = type == GGML_TYPE_Q4_0 && ncols_dst == 1 && !small_k;
@@ -228,7 +296,13 @@ index fad806d76..b09b80734 100644
 +#endif
 +    constexpr int kbx_step = blocks_per_iter * (q4_pair_ilp ? 2 : 1);
 +    for (int kbx = tid / (qi/vdr); kbx < blocks_per_row_x; kbx += kbx_step) {
-@@ -856,0 +995,36 @@ static __global__ void mul_mat_vec_q(
+         const int kby = kbx * (qk/QK8_1); // y block index that aligns with kbx
+ 
+         // x block quant index when casting the quants to int
+@@ -854,6 +992,42 @@ static __global__ void mul_mat_vec_q(
+         for (int j = 0; j < ncols_dst; ++j) {
+ #pragma unroll
+             for (int i = 0; i < rows_per_cuda_block; ++i) {
 +#if defined(GGML_CUDA_TU116_Q4_PAIR_ILP)
 +                if constexpr (q4_pair_ilp) {
 +                    const int kbx1 = kbx + blocks_per_iter;
@@ -265,16 +339,28 @@ index fad806d76..b09b80734 100644
 +                } else
 +#endif
 +                {
-@@ -864,0 +1039 @@ static __global__ void mul_mat_vec_q(
+                 tmp[j][i] += vec_dot_q_cuda(
+                     vx, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
+                 if constexpr (has_fusion) {
+@@ -862,6 +1036,7 @@ static __global__ void mul_mat_vec_q(
+                             vgate, &y[j*stride_col_y + kby], kbx_offset + i*stride_row_x + kbx, kqs);
+                     }
+                 }
 +                }
-@@ -872 +1047,2 @@ static __global__ void mul_mat_vec_q(
+             }
+         }
+     }
+@@ -869,23 +1044,25 @@ static __global__ void mul_mat_vec_q(
+     __shared__ float tmp_shared[nwarps-1 > 0 ? nwarps-1 : 1][ncols_dst][rows_per_cuda_block][warp_size];
+     [[maybe_unused]] __shared__ float tmp_shared_gate[(has_fusion && (nwarps-1 > 0)) ? nwarps-1 : 1][ncols_dst][rows_per_cuda_block][warp_size];
+ 
 -    if (threadIdx.y > 0) {
 +    if constexpr (nwarps > 1) {
 +        if (threadIdx.y > 0) {
-@@ -874 +1050 @@ static __global__ void mul_mat_vec_q(
+ #pragma unroll
 -        for (int j = 0; j < ncols_dst; ++j) {
 +            for (int j = 0; j < ncols_dst; ++j) {
-@@ -876,5 +1052,6 @@ static __global__ void mul_mat_vec_q(
+ #pragma unroll
 -            for (int i = 0; i < rows_per_cuda_block; ++i) {
 -                tmp_shared[threadIdx.y-1][j][i][threadIdx.x] = tmp[j][i];
 -                if constexpr (has_fusion) {
@@ -286,7 +372,10 @@ index fad806d76..b09b80734 100644
 +                        if (use_gate) {
 +                            tmp_shared_gate[threadIdx.y-1][j][i][threadIdx.x] = tmp_gate[j][i];
 +                        }
-@@ -885,4 +1062,4 @@ static __global__ void mul_mat_vec_q(
+                     }
+                 }
+             }
+         }
 -    }
 -    __syncthreads();
 -    if (threadIdx.y > 0) {
@@ -295,7 +384,13 @@ index fad806d76..b09b80734 100644
 +        if (threadIdx.y > 0) {
 +            return;
 +        }
-@@ -1664,0 +1842,63 @@ void ggml_cuda_mul_mat_vec_q(
+     }
+ 
+     dst += sample_dst*stride_sample_dst + channel_dst*stride_channel_dst + row0;
+@@ -1662,8 +1839,71 @@ void ggml_cuda_mul_mat_vec_q(
+ 
+     const int64_t ids_stride = ids ? ids->nb[1] / ggml_type_size(ids->type) : 0;
+ 
 +    void * matvec_src0 = src0->data;
 +    ggml_type matvec_src0_type = src0->type;
 +    const char * q4_shadow_env = std::getenv("GGML_CUDA_TU116_Q4_SHADOW");
@@ -359,14 +454,22 @@ index fad806d76..b09b80734 100644
 +        }
 +    }
 +
-@@ -1666 +1906 @@ void ggml_cuda_mul_mat_vec_q(
+     mul_mat_vec_q_switch_type(
 -        src0->data, src0->type, src1_q8_1.get(), ids_d, fusion_local, dst_d, ne00,
 +        matvec_src0, matvec_src0_type, src1_q8_1.get(), ids_d, fusion_local, dst_d, ne00,
+         ne01,              ncols_dst,     s01, stride_col_y,     stride_col_dst,
+         ne02, nchannels_y, nchannels_dst, s02, stride_channel_y, stride_channel_dst,
+         ne03,              ne3,           s03, s13,              s3,               ids_stride, stream);
 diff --git a/ggml/src/ggml-cuda/mmvq.cuh b/ggml/src/ggml-cuda/mmvq.cuh
 index 5605bf7a4..fb8e525c1 100644
 --- a/ggml/src/ggml-cuda/mmvq.cuh
 +++ b/ggml/src/ggml-cuda/mmvq.cuh
-@@ -2,0 +3,3 @@
+@@ -1,5 +1,8 @@
+ #include "common.cuh"
+ 
 +// Experimental per-buffer persistent storage used by the TU116 Q5 output shadow.
 +void * ggml_cuda_buffer_get_extra(ggml_backend_buffer_t buffer, const void * key, size_t size, bool * created);
 +
+ #define MMVQ_MAX_BATCH_SIZE 8 // Max. batch size for which to use MMVQ kernels.
+ 
+ bool ggml_cuda_should_use_mmvq(enum ggml_type type, int cc, int64_t ne11);

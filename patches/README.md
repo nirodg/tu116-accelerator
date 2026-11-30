@@ -67,6 +67,10 @@ timing runs. Full-model decode averaged +0.785%, below 1%; keep it opt-in, not
 a release default. Raw reports are local under
 `results/20261130T-q4-pair-ilp/`.
 
+The pair-ILP patch was regenerated from the tested pinned-source worktree and
+verified by applying it to a fresh checkout of the pinned revision. Its
+adjacent `.sha256` file records the current patch checksum.
+
 To reproduce the pair-ILP build, apply the probe patch instead of the base
 patch above, then add:
 

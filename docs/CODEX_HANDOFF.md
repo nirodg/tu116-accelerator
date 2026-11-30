@@ -130,10 +130,21 @@ The performance/PPL measurements still justify retaining this as an opt-in
 experiment: TG averaged +0.785%, PP512 -0.584%, PP2048 +0.662%, and the 32-chunk
 PPL values matched exactly. They do not make it a release default. The >200
 t/s project goal is already reached by Q4 two-warp small-K plus Q5 output
-shadow. Next, use the aligned NCU evidence to select one instruction-schedule
-variant for a separate isolated worktree, then run the established decode,
-prefill, and PPL comparison. Do not update the installed/current kernel or
-reboot; neither is needed for this work.
+shadow. A follow-up split-accumulator schedule was built in
+`work/llama-tu116-q4-split-accum`; six interleaved five-sample TG256 runs
+averaged 203.211 t/s versus 205.097 t/s for pair-ILP (-0.920%). Its 32-chunk
+PPL was 18.7532 +/- 0.63345 versus 18.7591 +/- 0.63368. Reject split-accum;
+the raw results and provenance are in `results/20261130T-q4-split-accum/`.
+No prefill sweep was run because decode regressed.
+
+The downloadable pair-ILP probe patch was regenerated from the tested worktree
+diff after discovering its previous zero-context form did not apply to clean
+pinned upstream. The replacement was applied and checked in a fresh pinned
+worktree; its `.sha256` sidecar is current.
+
+Next, inspect the accepted pair-ILP SASS schedule and choose one distinct
+latency-hiding hypothesis in a separate isolated worktree. Do not update the
+installed/current kernel or reboot; neither is needed for this work.
 
 ## Agent execution contract
 

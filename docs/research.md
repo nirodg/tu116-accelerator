@@ -606,3 +606,44 @@ Next: use this evidence to choose one instruction-scheduling variant for a
 separate isolated worktree, then compare it with the preserved baseline using
 the established decode, prefill, and PPL checks. No installed kernel update or
 reboot is needed.
+
+### TU116 Q4 pair-ILP split-accumulator follow-up (2026-11-30)
+
+Hypothesis: the paired helper computes two independent dot results, but both
+were added serially to one running accumulator. A separate accumulator for
+the second result could break that dependency chain. This change was tested in
+the isolated `work/llama-tu116-q4-split-accum` worktree, based on pinned
+revision `918fe468dbaae80bcdaf975c1b368023f2578ead`, with a fresh build at
+`work/build-tu116-exp-q4-split-accum`. It retained the same two-warp Q4,
+pair-ILP, and one-warp Q5 output-shadow build settings. The existing pair-ILP
+binary was A; split-accum was B.
+
+Six interleaved TG256 runs (A/B/A then B/A/B, five samples per run) produced:
+
+| Run | A: pair-ILP | B: split-accum |
+|---|---:|---:|
+| 1 | 208.419 t/s | 195.740 t/s |
+| 2 | 197.774 t/s | 204.806 t/s |
+| 3 | 209.098 t/s | 209.088 t/s |
+| Combined 15-sample mean | 205.097 t/s | 203.211 t/s |
+
+Split-accum averaged -0.920%; block-to-block shifts were large and the
+candidate did not show a consistent advantage. Reject this variant. No
+prefill sweep was run because the candidate failed its primary decode screen.
+The fixed 32-chunk corpus check measured candidate PPL 18.7532 +/- 0.63345,
+close to pair-ILP's 18.7591 +/- 0.63368; this small difference is consistent
+with floating-point sum reassociation and does not indicate a material quality
+regression. Raw JSON, stderr, PPL output, exact commands, build settings, and
+binary/source hashes are in `results/20261130T-q4-split-accum/`.
+
+While preparing this experiment, applying the checked-in pair-ILP patch to a
+clean pinned checkout failed because its zero-context hunks were malformed.
+The patch was regenerated from the validated pair-ILP worktree diff and
+verified with `git apply --check`, application, and `git diff --check` in a
+fresh pinned worktree. Its checksum sidecar was updated. The working source
+and builds were not modified by this packaging fix.
+
+Next: inspect the accepted pair-ILP SASS schedule and choose a distinct
+latency-hiding hypothesis. Keep pair-ILP opt-in, keep split-accum rejected,
+and preserve the existing >200 t/s configuration. No installed kernel update
+or reboot is needed.
