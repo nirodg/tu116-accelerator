@@ -58,9 +58,11 @@ superset patch against the same pinned revision. It adds the optional
 path. Two alternating sweeps measured a repeatable but small decode effect
 (combined TG256 +0.785%); PP512 was -0.584%, PP2048 +0.662%, and baseline and
 candidate PPL matched at 18.7591 +/- 0.63368. The 32-launch Nsight report
-confirms the paired branch executes at launch 2; the matching baseline
-counter capture is pending. Full-model decode averaged +0.785%, below 1%;
-keep it opt-in, not a release default. Raw reports are local under
+confirms the paired branch executes at launch 2. Matched launch-2 counters are
+mixed: eligible warps and issued warps rise, long-scoreboard samples fall, but
+long-scoreboard cycles per instruction rise. Baseline's 32-launch comparison
+is pending. Full-model decode averaged +0.785%, below 1%; keep it opt-in, not
+a release default. Raw reports are local under
 `results/20261130T-q4-pair-ilp/`.
 
 To reproduce the pair-ILP build, apply the probe patch instead of the base

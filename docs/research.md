@@ -486,7 +486,7 @@ The candidate Nsight Compute report is
 details and the baseline's imported details are saved alongside the reports.
 Both selected the same fused normal-K Q4_0 specialization and launch shape:
 `mul_mat_vec_q<2, 1, 1, 0, 0>`, grid `(1024, 1, 1)`, block `(32, 4, 1)`.
-Comparison:
+First-launch comparison (fallback-only; diagnostic, not evidence for pair-ILP):
 
 | NCU metric | Baseline | Pair-ILP | Change |
 |---|---:|---:|---:|
@@ -516,10 +516,31 @@ Keep the change as an opt-in experiment only. A follow-up report,
 launch 2: it has 12 dynamic `IDP.4A` instructions (including the eight from
 the second dot) versus four in launch 1. The detailed metrics for that launch
 are 876,544 instructions, 0.85 eligible warps/scheduler, 12.60 long-scoreboard
-stall cycles per issued instruction, and 75.67% max bandwidth. These values
-describe a different layer shape from launch 1; compare launch 2 against
-baseline launch 2 before interpreting the stalls. The first-32 candidate
-capture command was:
+stall cycles per issued instruction, and 75.67% max bandwidth. Matched baseline
+launch 2 is in
+`results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-launch2.ncu-repz`:
+
+| NCU metric | Baseline | Pair-ILP | Change |
+|---|---:|---:|---:|
+| Active SASS IDP.4A opcode locations | 4 | 12 | paired path active |
+| Dynamic IDP.4A executions | 28,672 | 28,672 | same dot work |
+| Instructions Executed | 880,640 | 876,544 | -0.46% |
+| Eligible warps per scheduler | 0.62 | 0.85 | +37.1% |
+| Issued warps per scheduler | 0.31 | 0.42 | +35.5% |
+| Long-scoreboard not-issued samples | 234 | 193 | -17.5% |
+| Stall Long Scoreboard (cycles/instruction) | 9.94 | 12.60 | +26.8% |
+| Warp Cycles Per Issued Instruction | 19.01 | 21.02 | +10.6% |
+| Max Bandwidth | 75.27% | 75.67% | +0.40 pp |
+| Memory Throughput | 132.52 GB/s | 146.68 GB/s | +10.7% |
+| Local memory spills | 0 | 0 | none |
+
+The pair path executes and conserves total dynamic dot work. Scheduler metrics
+are mixed: more eligible/issued warps and fewer long-scoreboard samples, but
+more long-scoreboard cycles per instruction and more warp cycles per issued
+instruction. Treat this single matched launch as inconclusive. Compare the
+full set of 32 matching baseline launches against the candidate report before
+deciding whether ILP helps across layers. The first-32 candidate capture
+command was:
 
 ```bash
 mkdir -p results/20261130T-q4-pair-ilp/ncu
@@ -537,7 +558,8 @@ sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
   -fa auto -p 0 -n 1 -r 1 -o json
 ```
 
-Profile the same second matching launch in the baseline build with `--launch-skip 1`:
+Capture the first 32 matching launches in baseline to align each with the
+candidate report:
 
 ```bash
 sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
@@ -546,15 +568,15 @@ sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
   --section InstructionStats --section MemoryWorkloadAnalysis \
   --kernel-name-base demangled \
   --kernel-name 'regex:.*mul_mat_vec_q<\(ggml_type\)2, \(int\)1, \(bool\)1, \(bool\)0, \(bool\)0>.*' \
-  --launch-skip 1 --launch-count 1 \
-  --export results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-launch2 \
+  --launch-count 32 \
+  --export results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-first32 \
   --force-overwrite \
   work/build-tu116-exp-q4-2warp-q5-1warp-correct/bin/llama-bench \
   -m models/Qwen3.5-0.8B-Q4_0.gguf -ngl 99 -t 8 -b 512 -ub 512 \
   -fa auto -p 0 -n 1 -r 1 -o json
 ```
 
-Next: compare the matched launch-2 reports. Only after the pair-path counters
+Next: compare all 32 matched launch reports. Only after the pair-path counters
 are understood should we tune the instruction schedule. The already reached
 >200 t/s project goal comes from the accepted Q4 two-warp/Q5-shadow
 configuration, independent of this opt-in sub-1% Q4 probe.
