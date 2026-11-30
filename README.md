@@ -128,3 +128,5 @@ The Q4 two-warp and Q5 output-shadow paths are opt-in experiments, not automatic
 - CUDA 12.9; pinned llama.cpp revision `918fe468dbaae80bcdaf975c1b368023f2578ead`
 
 **Project milestone reached:** over 200 generated tokens/s for Qwen3.5-0.8B Q4_0 while retaining prompt-processing performance. Custom kernel work remains experimental and opt-in. The repository stays focused on local inference; no driver, firmware, clock, power, or system-configuration changes are part of the project.
+
+Project-authored code and documentation are released under the [MIT License](LICENSE). The llama.cpp patch and model weights have their own upstream notices and licenses; see [third-party notices](THIRD_PARTY_NOTICES.md) and each model card.

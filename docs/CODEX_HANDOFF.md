@@ -11,7 +11,7 @@ No driver/firmware/VBIOS, boot, clock, power, security-policy or system package 
 
 ## Environment and existing harness
 
-- Repository: nirodg/tu116-accelerator (private); local root previously /media/dorin/more_data1/work/tu116-accelerator. Resolve paths from checkout, do not hardcode the username.
+- Repository: nirodg/tu116-accelerator. Resolve paths from the checkout; do not hardcode a machine-specific path.
 - CUDA 12.9.86 and 13.5.37 are installed side by side. Driver reported 620.70.06. Keep both; CUDA 12 is required for compute_61 PTX.
 - Pinned llama.cpp in work/llama.cpp; prior short revision 918fe468d. Read work/llama-revision for exact SHA. Do not update upstream during comparative experiments.
 - Models in models/, pinned Hugging Face revision and SHA256SUMS. Reference ggml-org/Qwen3.5-0.8B-GGUF (Q4_0, Q8_0, BF16).
@@ -85,8 +85,8 @@ filtering the CLI timing line. Wider task validation remains open.
 A source patch against `918fe468dbaae80bcdaf975c1b368023f2578ead` is tracked at
 `patches/llama.cpp-918fe468d-tu116-experiments.patch`. It passed
 `git apply --unidiff-zero --check` against the clean pinned checkout. Its build guide is
-`patches/README.md`. The configured GitHub project is private; keep it private
-until the user explicitly chooses a public release.
+`patches/README.md`. The user has authorized a public release. Keep models,
+results, build outputs, and local datasets out of the published repository.
 
 The earlier Q4 one-warp A/B/A was mismatched: the A build actually had
 `GGML_CUDA_TU116_Q4_TWO_ROWS`, not `GGML_CUDA_TU116_Q4_2WARPS`. Preserve its
@@ -185,8 +185,7 @@ and the capture-mean ranges are in the final Qwen3.5 4B section of
 `docs/research.md`; raw logs are in `results/20261130T-qwen35-4b-q4km/`.
 
 `README.md` is now a public-facing project overview with benchmark rows for
-both Qwen3.5 models. The configured GitHub repository remains private; no
-visibility setting was changed. The original Qwen3.5-0.8B Q4_0 target above
+both Qwen3.5 models. The original Qwen3.5-0.8B Q4_0 target above
 200 generated t/s remains reached and is still the project's validated
 milestone.
 
