@@ -93,24 +93,35 @@ The earlier Q4 one-warp A/B/A was mismatched: the A build actually had
 raw data, but do not use it to attribute warp-count effects. The corrected
 comparison and the failed Q4 one-warp decision are in `docs/research.md`.
 
-## Next engineering action: custom Q4_0 matvec
+## Current custom Q4_0 matvec probe
 
-Implement a narrowly scoped custom Q4_0 MMVQ prototype in the isolated
-`work/llama-tu116-exp` worktree and a fresh build directory. Start from the
-confirmed Q4 normal-K latency profile and the pinned `mmvq.cu` / quantized
-dot-product helpers. Preserve Q4_0 block interpretation, Q8_1 activation
-semantics, FP32 accumulation, fusion, strides, and edge cases; dispatch only
-on the GTX 1660-supported shape and retain upstream fallback elsewhere.
+The first isolated custom Q4_0 experiment is implemented in
+`work/llama-tu116-q4-pair-ilp`, with a fresh build in
+`work/build-tu116-exp-q4-pair-ilp`. Compile-time option
+`GGML_CUDA_TU116_Q4_PAIR_ILP` pairs independent K-block dot products in the
+normal-K fused Q4_0 MMVQ path while retaining VDR2, the upstream quantized
+dot helper and the single-block tail path. The compile macro evidence is in
+`results/20261130T-q4-pair-ilp/B-compile-macros.txt`; baseline A is the
+preserved `work/build-tu116-exp-q4-2warp-q5-1warp-correct` build.
 
-First make a real-shape microbenchmark against the upstream kernel, with
-seeded inputs, reference output, warmups, repeated CUDA-event timings, and
-absolute/relative error plus NaN/Inf checks. Only then run full TG256, PP512,
-PP2048, fixed-corpus PPL, and a deterministic prompt comparison against the
-preserved winning build. Accept only a repeatable full-model gain beyond
-A/A drift without losing the current >200 tok/s result or prefill. The Q5
-output matvec is near the DRAM ceiling, so prioritize Q4 latency hiding rather
-than spending time on a bandwidth-bound output rewrite without a new measured
-hypothesis.
+Two five-sample alternating sweeps (A/B/A and B/A/B) produced TG256 means of
+211.145 t/s baseline and 212.802 t/s pair-ILP (+0.785%). PP512 changed -0.584%
+and PP2048 +0.662%, within measurement variation. Baseline and candidate
+32-chunk WikiText PPL were both 18.7591 +/- 0.63368, with all chunk scores
+matching at printed precision. Full raw data/provenance are in
+`results/20261130T-q4-pair-ilp/`. Treat this as a promising sub-1% probe, not
+an accepted kernel improvement yet.
+
+The normal-user NCU run failed with `ERR_NVGPUCTRPERM`. A non-interactive
+sudo retry confirmed a password is required; no profiling permission or
+system setting was changed. The next step is for the user to run the exact
+fused normal-K NCU command at the end of `docs/research.md` and provide the
+report output. Compare its SchedulerStats/WarpStateStats with the existing
+baseline report at `results/ncu/20261130T-q4-detail/q4-fused.ncu-repz` (or its
+exported `.ncu-rep`) before deciding whether to retain the custom kernel.
+The >200 t/s project goal is already reached by the accepted two-warp Q4
+small-K plus Q5 output-shadow configuration; this probe is not required for
+that result.
 
 ## Agent execution contract
 

@@ -49,3 +49,25 @@ GGML_CUDA_TU116_Q5_SHADOW=1 build-tu116/bin/llama-bench \
 The Q5 shadow changes only the output projection; input token lookup keeps the
 original Q8_0 weights. This is a hardware-specific experiment, not a portable
 default. The patch checksum is recorded in the adjacent `.sha256` file.
+
+## Q4 paired K-block probe
+
+`llama.cpp-918fe468d-tu116-q4-pair-ilp-probe.patch` is a full, applyable
+superset patch against the same pinned revision. It adds the optional
+`GGML_CUDA_TU116_Q4_PAIR_ILP=ON` build flag for the Q4_0 normal-K fused MMVQ
+path. Two alternating sweeps measured a repeatable but small decode effect
+(combined TG256 +0.785%); PP512 was -0.584%, PP2048 +0.662%, and baseline and
+candidate PPL matched at 18.7591 +/- 0.63368. This is a research candidate,
+not an accepted default: its Nsight counter comparison is pending because the
+current account cannot access GPU performance counters without sudo.
+
+To reproduce the pair-ILP build, apply the probe patch instead of the base
+patch above, then add:
+
+```sh
+-DGGML_CUDA_TU116_Q4_PAIR_ILP=ON
+```
+
+to the CMake configure command. The patch checksum is in its adjacent `.sha256`
+file. See `docs/research.md` for raw result paths and the exact pending NCU
+command.

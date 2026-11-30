@@ -440,3 +440,76 @@ revision above. Its SHA-256 is
 `e1ebcb35231f1c9f6c57929f2282ae1c8a10234058850e2f3e586ed4cb10a043`; it
 passed `git apply --unidiff-zero --check` against the clean pinned checkout. Reproduction
 instructions and compile/runtime flags are in `patches/README.md`.
+
+### Q4_0 paired K-block ILP probe (2026-11-30)
+
+Hypothesis: the Q4_0 normal-K/fused MMVQ path has exposed L1TEX dependency
+latency (see the NCU evidence above), so each thread may benefit from issuing
+loads for two independent K blocks before accumulating either result. The
+probe keeps the upstream VDR2 decode and Q4_0/Q8_1 dot helper, pairs each
+thread's K block with the block one `blocks_per_iter` stride later, and
+retains the single-block tail path. It is compile-time gated to Q4_0,
+`ncols_dst == 1`, normal-K; the known-good two-warp small-K Q4 and one-warp
+Q5 output choices remain enabled. This avoids repeating the rejected VDR4
+experiment, which widened each thread's vector width and regressed throughput.
+
+The implementation is in the isolated pinned-source worktree
+`work/llama-tu116-q4-pair-ilp` (`GGML_CUDA_TU116_Q4_PAIR_ILP=ON`), with a
+separate build at `work/build-tu116-exp-q4-pair-ilp`. `mmvq.cu` compiled with
+`GGML_CUDA_TU116_Q4_2WARPS;GGML_CUDA_TU116_Q4_PAIR_ILP;GGML_CUDA_TU116_Q5_1WARP_OUTPUT`;
+`git diff --check` passed. The baseline binary/build was not modified.
+
+Two alternating benchmark sweeps (A/B/A followed by B/A/B), five samples per
+point, used the Q4_0 model, Q5 output shadow, CUDA 12.9, forced MMQ, graphs,
+and identical GTX 1660 settings. Means combine all three baseline points and
+all three pair-ILP points:
+
+| Workload | Baseline A mean | Pair-ILP B mean | Change |
+|---|---:|---:|---:|
+| TG256 | 211.145 t/s | 212.802 t/s | +0.785% |
+| PP512 | 5143.893 t/s | 5113.836 t/s | -0.584% |
+| PP2048 | 4648.679 t/s | 4679.460 t/s | +0.662% |
+
+The two decode orders agree on a small positive effect: A/B/A was 210.93 vs
+213.05 t/s (+1.00%); reverse B/A/B was 211.57 vs 212.68 t/s (+0.52%). Prefill
+changes remain within observed bracket variation. The result is promising,
+not yet an accepted kernel improvement: the decode gain is under 1% overall
+and the candidate Nsight counters have not been collected.
+
+Correctness evidence: on the fixed 32-chunk corpus, baseline and pair-ILP
+both score PPL 18.7591 +/- 0.63368 (`-ub 1`, context 512). All 32 printed
+per-chunk PPL values match at the reported precision. Raw logs, all benchmark
+JSON files, stderr, telemetry, copied CMake caches, compile macro evidence,
+and executable hashes are under
+`results/20261130T-q4-pair-ilp/`.
+
+The candidate NCU attempt as the normal user failed with
+`ERR_NVGPUCTRPERM`; `sudo -n` also failed because a password is required.
+No driver permissions, packages, or system state were changed. The original
+Q4 profile remains the measured bottleneck evidence; this candidate's exact
+counter effect is still pending. To profile the fused normal-K Q4_0 template,
+run from the repository root (the type annotations in the demangled name are
+required in the regex):
+
+```bash
+mkdir -p results/20261130T-q4-pair-ilp/ncu
+sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
+  /usr/local/cuda-12.9/bin/ncu \
+  --section SchedulerStats --section WarpStateStats \
+  --section InstructionStats --section MemoryWorkloadAnalysis \
+  --kernel-name-base demangled \
+  --kernel-name 'regex:.*mul_mat_vec_q<\(ggml_type\)2, \(int\)1, \(bool\)1, \(bool\)0, \(bool\)0>.*' \
+  --launch-count 1 \
+  --export results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp \
+  --force-overwrite \
+  work/build-tu116-exp-q4-pair-ilp/bin/llama-bench \
+  -m models/Qwen3.5-0.8B-Q4_0.gguf -ngl 99 -t 8 -b 512 -ub 512 \
+  -fa auto -p 0 -n 1 -r 1 -o json
+```
+
+Next: compare that report with the saved baseline Q4 fused normal-K report.
+Keep the pair-ILP kernel only if the counter change supports the latency
+hypothesis and repeated TG remains faster without a meaningful prefill or
+quality regression. The already reached >200 t/s project goal comes from the
+accepted Q4 two-warp/Q5-shadow configuration, independent of this pending
+sub-1% Q4 probe.
