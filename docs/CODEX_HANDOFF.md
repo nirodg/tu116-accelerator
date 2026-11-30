@@ -112,21 +112,22 @@ matching at printed precision. Full raw data/provenance are in
 `results/20261130T-q4-pair-ilp/`. Treat this as a promising sub-1% probe, not
 an accepted release default. The user ran NCU with sudo and supplied the
 report at `results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp.ncu-repz`.
-Although it selected the intended kernel name and grid, SASS dynamic counts
-show only the ordinary single-block path ran: four `IDP.4A` instructions had
-nonzero counts, matching baseline, while pair-path instructions were zero.
-The reported stall changes therefore do not validate pair ILP. Preserve the
-report, but recapture multiple matching launches to find one that executes the
-paired branch, then profile the same launch index in baseline. The exact
-`--launch-count 32` command is at the end of the Q4 probe section in
-`docs/research.md`.
+Although its first launch took the fallback path, the follow-up first-32
+report `results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp-first32.ncu-repz`
+shows the pair path active at matching launch 2. That launch has 12 dynamic
+`IDP.4A` instructions, including the second dot; launch 1 has only four. The
+launch-2 candidate metrics are 0.85 eligible warps/scheduler, 12.60
+long-scoreboard stall cycles per issued instruction, and 75.67% max bandwidth.
+These are not comparable to launch 1 because the layer shapes differ. The
+next step is a baseline NCU capture at matching launch 2 (`--launch-skip 1`);
+the exact command is at the end of the Q4 probe section in `docs/research.md`.
 
 The performance/PPL measurements still justify retaining this as an opt-in
 experiment: TG averaged +0.785%, PP512 -0.584%, PP2048 +0.662%, and the 32-chunk
 PPL values matched exactly. They do not make it a release default. The >200
 t/s project goal is already reached by Q4 two-warp small-K plus Q5 output
-shadow. Next, establish execution of the paired path before implementing a
-new instruction schedule; keep all existing winning builds intact.
+shadow. Next, compare matched launch-2 counters, then decide whether another
+instruction schedule is justified; keep all existing winning builds intact.
 
 ## Agent execution contract
 

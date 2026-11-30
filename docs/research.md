@@ -510,10 +510,16 @@ paired ILP and are not evidence that the custom path reduced stalls.
 
 The full-model A/B/A and B/A/B timings remain evidence of a small end-to-end
 effect, and PPL remains unchanged, but the causal counter check is incomplete.
-Keep the change as an opt-in experiment only. Capture the first 32 matching
-launches to find one that executes the pair branch, then profile that same
-launch index in the baseline build. Run from the repository root (the type
-annotations in the demangled name are required by this NCU version's regex):
+Keep the change as an opt-in experiment only. A follow-up report,
+`results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp-first32.ncu-repz`, contains
+32 matching launches. SASS shows the pair path first executes at matching
+launch 2: it has 12 dynamic `IDP.4A` instructions (including the eight from
+the second dot) versus four in launch 1. The detailed metrics for that launch
+are 876,544 instructions, 0.85 eligible warps/scheduler, 12.60 long-scoreboard
+stall cycles per issued instruction, and 75.67% max bandwidth. These values
+describe a different layer shape from launch 1; compare launch 2 against
+baseline launch 2 before interpreting the stalls. The first-32 candidate
+capture command was:
 
 ```bash
 mkdir -p results/20261130T-q4-pair-ilp/ncu
@@ -531,8 +537,24 @@ sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
   -fa auto -p 0 -n 1 -r 1 -o json
 ```
 
-Next: use dynamic SASS instruction counts to identify a candidate launch that
-executes both dots, then capture the same launch index in baseline. Only
-after that comparison should we tune the instruction schedule. The already
-reached >200 t/s project goal comes from the accepted Q4 two-warp/Q5-shadow
+Profile the same second matching launch in the baseline build with `--launch-skip 1`:
+
+```bash
+sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
+  /usr/local/cuda-12.9/bin/ncu \
+  --section SchedulerStats --section WarpStateStats \
+  --section InstructionStats --section MemoryWorkloadAnalysis \
+  --kernel-name-base demangled \
+  --kernel-name 'regex:.*mul_mat_vec_q<\(ggml_type\)2, \(int\)1, \(bool\)1, \(bool\)0, \(bool\)0>.*' \
+  --launch-skip 1 --launch-count 1 \
+  --export results/20261130T-q4-pair-ilp/ncu/q4-fused-baseline-launch2 \
+  --force-overwrite \
+  work/build-tu116-exp-q4-2warp-q5-1warp-correct/bin/llama-bench \
+  -m models/Qwen3.5-0.8B-Q4_0.gguf -ngl 99 -t 8 -b 512 -ub 512 \
+  -fa auto -p 0 -n 1 -r 1 -o json
+```
+
+Next: compare the matched launch-2 reports. Only after the pair-path counters
+are understood should we tune the instruction schedule. The already reached
+>200 t/s project goal comes from the accepted Q4 two-warp/Q5-shadow
 configuration, independent of this opt-in sub-1% Q4 probe.

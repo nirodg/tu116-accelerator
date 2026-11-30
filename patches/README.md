@@ -57,12 +57,10 @@ superset patch against the same pinned revision. It adds the optional
 `GGML_CUDA_TU116_Q4_PAIR_ILP=ON` build flag for the Q4_0 normal-K fused MMVQ
 path. Two alternating sweeps measured a repeatable but small decode effect
 (combined TG256 +0.785%); PP512 was -0.584%, PP2048 +0.662%, and baseline and
-candidate PPL matched at 18.7591 +/- 0.63368. Its first Nsight capture chose
-the intended kernel specialization, but dynamic SASS counts show the paired
-branch did not run in that launch. Counter changes from that capture do not
-validate the pair-ILP hypothesis. Full-model decode averaged +0.785%, still
-below 1%; keep it opt-in, not a release default. Multi-launch Nsight
-validation is pending. Raw reports are local under
+candidate PPL matched at 18.7591 +/- 0.63368. The 32-launch Nsight report
+confirms the paired branch executes at launch 2; the matching baseline
+counter capture is pending. Full-model decode averaged +0.785%, below 1%;
+keep it opt-in, not a release default. Raw reports are local under
 `results/20261130T-q4-pair-ilp/`.
 
 To reproduce the pair-ILP build, apply the probe patch instead of the base
