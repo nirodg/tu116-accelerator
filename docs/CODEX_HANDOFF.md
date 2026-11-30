@@ -110,18 +110,23 @@ and PP2048 +0.662%, within measurement variation. Baseline and candidate
 32-chunk WikiText PPL were both 18.7591 +/- 0.63368, with all chunk scores
 matching at printed precision. Full raw data/provenance are in
 `results/20261130T-q4-pair-ilp/`. Treat this as a promising sub-1% probe, not
-an accepted kernel improvement yet.
+an accepted release default. The user ran NCU with sudo and supplied the
+report at `results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp.ncu-repz`.
+Although it selected the intended kernel name and grid, SASS dynamic counts
+show only the ordinary single-block path ran: four `IDP.4A` instructions had
+nonzero counts, matching baseline, while pair-path instructions were zero.
+The reported stall changes therefore do not validate pair ILP. Preserve the
+report, but recapture multiple matching launches to find one that executes the
+paired branch, then profile the same launch index in baseline. The exact
+`--launch-count 32` command is at the end of the Q4 probe section in
+`docs/research.md`.
 
-The normal-user NCU run failed with `ERR_NVGPUCTRPERM`. A non-interactive
-sudo retry confirmed a password is required; no profiling permission or
-system setting was changed. The next step is for the user to run the exact
-fused normal-K NCU command at the end of `docs/research.md` and provide the
-report output. Compare its SchedulerStats/WarpStateStats with the existing
-baseline report at `results/ncu/20261130T-q4-detail/q4-fused.ncu-repz` (or its
-exported `.ncu-rep`) before deciding whether to retain the custom kernel.
-The >200 t/s project goal is already reached by the accepted two-warp Q4
-small-K plus Q5 output-shadow configuration; this probe is not required for
-that result.
+The performance/PPL measurements still justify retaining this as an opt-in
+experiment: TG averaged +0.785%, PP512 -0.584%, PP2048 +0.662%, and the 32-chunk
+PPL values matched exactly. They do not make it a release default. The >200
+t/s project goal is already reached by Q4 two-warp small-K plus Q5 output
+shadow. Next, establish execution of the paired path before implementing a
+new instruction schedule; keep all existing winning builds intact.
 
 ## Agent execution contract
 

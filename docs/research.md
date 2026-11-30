@@ -472,9 +472,7 @@ all three pair-ILP points:
 
 The two decode orders agree on a small positive effect: A/B/A was 210.93 vs
 213.05 t/s (+1.00%); reverse B/A/B was 211.57 vs 212.68 t/s (+0.52%). Prefill
-changes remain within observed bracket variation. The result is promising,
-not yet an accepted kernel improvement: the decode gain is under 1% overall
-and the candidate Nsight counters have not been collected.
+changes remain within observed bracket variation.
 
 Correctness evidence: on the fixed 32-chunk corpus, baseline and pair-ILP
 both score PPL 18.7591 +/- 0.63368 (`-ub 1`, context 512). All 32 printed
@@ -483,13 +481,39 @@ JSON files, stderr, telemetry, copied CMake caches, compile macro evidence,
 and executable hashes are under
 `results/20261130T-q4-pair-ilp/`.
 
-The candidate NCU attempt as the normal user failed with
-`ERR_NVGPUCTRPERM`; `sudo -n` also failed because a password is required.
-No driver permissions, packages, or system state were changed. The original
-Q4 profile remains the measured bottleneck evidence; this candidate's exact
-counter effect is still pending. To profile the fused normal-K Q4_0 template,
-run from the repository root (the type annotations in the demangled name are
-required in the regex):
+The candidate Nsight Compute report is
+`results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp.ncu-repz`; its imported
+details and the baseline's imported details are saved alongside the reports.
+Both selected the same fused normal-K Q4_0 specialization and launch shape:
+`mul_mat_vec_q<2, 1, 1, 0, 0>`, grid `(1024, 1, 1)`, block `(32, 4, 1)`.
+Comparison:
+
+| NCU metric | Baseline | Pair-ILP | Change |
+|---|---:|---:|---:|
+| Stall Long Scoreboard (cycles per issued instruction) | 5.50 | 5.06 | -8.0% |
+| Eligible warps per scheduler | 0.93 | 1.00 | +7.5% |
+| Issued warps per scheduler | 0.41 | 0.43 | +4.9% |
+| Long-scoreboard not-issued samples | 119 | 102 | -14.3% |
+| Max Bandwidth | 68.02% | 67.99% | -0.03 pp |
+| Memory Throughput | 130.37 GB/s | 119.82 GB/s | -8.1% |
+| Instructions Executed | 717,824 | 765,952 | +6.7% |
+| Local memory spills | 0 | 0 | none |
+
+SASS inspection changed the interpretation: although this is the same kernel
+specialization and launch geometry, the pair-specific second dot path did
+not execute in this captured launch. The candidate report shows four dynamic
+`IDP.4A` instructions in the active dot path, exactly like baseline, while the
+additional pair-path `IDP.4A` instructions have zero dynamic execution count.
+The `kbx1 < blocks_per_row_x` test therefore selected the single-block
+fallback in this launch. The counter deltas above cannot be attributed to
+paired ILP and are not evidence that the custom path reduced stalls.
+
+The full-model A/B/A and B/A/B timings remain evidence of a small end-to-end
+effect, and PPL remains unchanged, but the causal counter check is incomplete.
+Keep the change as an opt-in experiment only. Capture the first 32 matching
+launches to find one that executes the pair branch, then profile that same
+launch index in the baseline build. Run from the repository root (the type
+annotations in the demangled name are required by this NCU version's regex):
 
 ```bash
 mkdir -p results/20261130T-q4-pair-ilp/ncu
@@ -499,17 +523,16 @@ sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
   --section InstructionStats --section MemoryWorkloadAnalysis \
   --kernel-name-base demangled \
   --kernel-name 'regex:.*mul_mat_vec_q<\(ggml_type\)2, \(int\)1, \(bool\)1, \(bool\)0, \(bool\)0>.*' \
-  --launch-count 1 \
-  --export results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp \
+  --launch-count 32 \
+  --export results/20261130T-q4-pair-ilp/ncu/q4-fused-pair-ilp-first32 \
   --force-overwrite \
   work/build-tu116-exp-q4-pair-ilp/bin/llama-bench \
   -m models/Qwen3.5-0.8B-Q4_0.gguf -ngl 99 -t 8 -b 512 -ub 512 \
   -fa auto -p 0 -n 1 -r 1 -o json
 ```
 
-Next: compare that report with the saved baseline Q4 fused normal-K report.
-Keep the pair-ILP kernel only if the counter change supports the latency
-hypothesis and repeated TG remains faster without a meaningful prefill or
-quality regression. The already reached >200 t/s project goal comes from the
-accepted Q4 two-warp/Q5-shadow configuration, independent of this pending
-sub-1% Q4 probe.
+Next: use dynamic SASS instruction counts to identify a candidate launch that
+executes both dots, then capture the same launch index in baseline. Only
+after that comparison should we tune the instruction schedule. The already
+reached >200 t/s project goal comes from the accepted Q4 two-warp/Q5-shadow
+configuration, independent of this opt-in sub-1% Q4 probe.

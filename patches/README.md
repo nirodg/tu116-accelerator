@@ -57,9 +57,13 @@ superset patch against the same pinned revision. It adds the optional
 `GGML_CUDA_TU116_Q4_PAIR_ILP=ON` build flag for the Q4_0 normal-K fused MMVQ
 path. Two alternating sweeps measured a repeatable but small decode effect
 (combined TG256 +0.785%); PP512 was -0.584%, PP2048 +0.662%, and baseline and
-candidate PPL matched at 18.7591 +/- 0.63368. This is a research candidate,
-not an accepted default: its Nsight counter comparison is pending because the
-current account cannot access GPU performance counters without sudo.
+candidate PPL matched at 18.7591 +/- 0.63368. Its first Nsight capture chose
+the intended kernel specialization, but dynamic SASS counts show the paired
+branch did not run in that launch. Counter changes from that capture do not
+validate the pair-ILP hypothesis. Full-model decode averaged +0.785%, still
+below 1%; keep it opt-in, not a release default. Multi-launch Nsight
+validation is pending. Raw reports are local under
+`results/20261130T-q4-pair-ilp/`.
 
 To reproduce the pair-ILP build, apply the probe patch instead of the base
 patch above, then add:
@@ -69,5 +73,5 @@ patch above, then add:
 ```
 
 to the CMake configure command. The patch checksum is in its adjacent `.sha256`
-file. See `docs/research.md` for raw result paths and the exact pending NCU
+file. See `docs/research.md` for full measurements and the reproducible NCU
 command.
