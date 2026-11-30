@@ -104,10 +104,13 @@ Throughput below is synthetic `llama-bench` output in tokens per second. `PP` is
 | Qwen3.5-0.8B Q4_0 | **Q4 two-warp + Q5 output shadow** (experimental) | **4,926** | **4,483** | **205.8** |
 | Qwen3.5-4B Q4_K_M | Stock CUDA 12 (reference) | 255.5 | 250.7 | 50.8 |
 | Qwen3.5-4B Q4_K_M | **Pascal PTX + forced MMQ** | **896.0** | **866.4** | **48.1** |
+| Qwen3.8-35B-A3B Q4_K_M | Pascal MMQ, 40 MoE layers CPU-offloaded | 244.4 | 231.2 | 27.7 |
 
 The 0.8B experimental configuration is **3.4% faster at TG256**, with PP512 and PP2048 within about 0.3% of the reference. Its 32-chunk WikiText-2 perplexity changed by +0.217% versus the original Q8_0 output path, and one fixed prompt matched byte-for-byte. Wider task-quality validation remains open.
 
 For the 4B model, Pascal PTX plus forced MMQ improved prompt processing by about **3.5×** and reduced TG256 by **5.2%** against stock CUDA 12. This is a build-policy comparison; the custom Q4_0 kernel does not target the 4B model's Q4_K_M weight path.
+
+The exploratory 35B MoE result uses the 21.7 GB GGUF with every expert layer on the Threadripper host (`--n-cpu-moe 40`); the RTX 3060 post's `--n-cpu-moe 26` allocation does not fit on this 6 GB card. The 262K Q8-KV server context also fails GPU compute-buffer allocation here, even at batch 128. This is a short-context performance result, not a 262K-context claim; broad quality and agent-tool evaluation remain open. See [`docs/research.md`](docs/research.md) for exact conditions and raw artifacts.
 
 ## Developer workflow
 

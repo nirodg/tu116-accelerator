@@ -226,3 +226,44 @@ tracked history found no GGUFs, benchmark traces, or secret-like tokens. An
 older handoff commit contains a machine-specific absolute path; the current
 tree is scrubbed, and history was preserved rather than rewritten under the
 no-destructive-git-operations constraint.
+
+## Continuation update — Qwen3.8 35B-A3B benchmark — 2026-11-30
+
+At the user's request, benchmarked
+`empero-ai/Qwen3.8-35B-A3B-Distill-GGUF:Q4_K_M` on the actual GTX 1660. HF
+revision `b1f9d1dcc3de8aa867669b0ab919384aeeb9b8d5`; GGUF SHA256
+`196103269085bc54c9b8f49ed21e9f53e1b56b465e8b796c6d8e31e06f63cfa5`.
+Publisher checksum passed. The file stays in ignored `models/benchmarks/`.
+Pinned llama.cpp already supports `qwen35moe`; no source update or package
+installation was needed.
+
+On CUDA 12.9 Pascal MMQ, `-ngl 99 -ncmoe 40 -t 12 -b 512 -ub 512 -fa auto
+-ctk q8_0 -ctv q8_0`, three-repeat means were PP512 244.38 t/s (241.72–247.48),
+PP2048 231.19 t/s (228.96–233.44), and TG256 27.72 t/s (27.30–28.11). A
+`-ncmoe 39` decode-only check averaged 28.56 t/s (27.14–29.33), overlapping
+the 40-layer result; do not claim a placement improvement. The requested
+`-ncmoe 26` setting fails trying to allocate 7,878.90 MiB on the 5,753 MiB
+card. Keeping all 40 expert layers on CPU makes the model runnable.
+
+Q8 KV, 262,144 context did not initialize with the working placement: batch
+512 failed a 1,010 MiB CUDA compute-buffer allocation, and batch 128 still
+failed at 794 MiB. This is a placement/context initialization failure, not a
+measured KV-only limit. At context 4096, the loopback Jinja/reasoning API
+answered 17×19 correctly with a complete reply after increasing the generation
+allowance from 128 to 256 tokens. Broad model and agent quality remain open.
+This is not comparable to the X post's 50/550 t/s 3060 result. Full commands,
+output paths and interpretation are in the Qwen3.8 section of
+`docs/research.md`; headline result and caveat are now in `README.md`.
+
+The previously running Qwen3.5-4B local server on port 18080 was stopped to
+free VRAM for this requested benchmark, then restored after the Qwen3.8 chat
+smoke using the existing `work/build-pascal-mmq/bin/llama-server` and pinned
+4B model. It is healthy at `http://127.0.0.1:18080`; PID is in the ignored
+`results/local-qwen35-4b-server.pid`. Do not leave both model servers running
+on this 6 GiB card. No package install, driver change, reboot, clock change, or
+installed-kernel change occurred.
+
+Next: if the user wants to continue with this 35B model, run a fixed
+agent/coding/tool-use quality set only at a context that fits; do not call the
+X post's 262K setup reproduced. The previously reached >200 t/s Qwen3.5-0.8B
+goal remains reached.

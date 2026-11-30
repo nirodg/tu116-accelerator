@@ -764,3 +764,59 @@ Next: use this evidence to choose one instruction-scheduling variant for a
 separate isolated worktree, then compare it with the preserved baseline using
 the established decode, prefill, and PPL checks. No installed kernel update or
 reboot is needed.
+
+### Empero Qwen3.8-35B-A3B-Distill Q4_K_M on TU116 (2026-11-30)
+
+The user requested a local GTX 1660 benchmark of
+[`empero-ai/Qwen3.8-35B-A3B-Distill-GGUF`](https://huggingface.co/empero-ai/Qwen3.8-35B-A3B-Distill-GGUF),
+following an X post reporting an RTX 3060 result at 262K context. The GGUF
+repo revision was `b1f9d1dcc3de8aa867669b0ab919384aeeb9b8d5`. Downloaded
+`Qwen3.8-35B-A3B-Q4_K_M.gguf` (21,702,472,192 bytes; 35,505,251,456
+parameters), SHA256
+`196103269085bc54c9b8f49ed21e9f53e1b56b465e8b796c6d8e31e06f63cfa5`.
+The publisher's `SHA256SUMS` verified successfully. The model remains in the
+ignored `models/benchmarks/empero-ai-Qwen3.8-35B-A3B-Distill-GGUF/` directory.
+
+The pinned llama.cpp revision `918fe468dbaae80bcdaf975c1b368023f2578ead`
+supports `qwen35moe` and loads this GGUF without an upstream update. The
+RTX-3060-like requested placement `-ngl 99 -ncmoe 26` fails on the GTX 1660:
+CUDA allocation requests 7,878.90 MiB on a device with 5,753 MiB total. Keeping
+all 40 MoE expert layers on CPU (`-ncmoe 40`) while leaving non-expert layers
+GPU-offloaded works. The baseline available memory includes the desktop GPU
+workload; no processes other than the previously started local 4B server were
+stopped for these measurements.
+
+With CUDA 12.9 Pascal PTX + forced MMQ, 12 CPU threads, batch/ubatch 512,
+Flash Attention auto, Q8_0 K/V caches, `-ngl 99 -ncmoe 40`, and three repeats:
+
+| Workload | Mean | Sample spread |
+|---|---:|---:|
+| PP512 | 244.38 t/s | 241.72–247.48 |
+| PP2048 | 231.19 t/s | 228.96–233.44 |
+| TG256 | 27.72 t/s | 27.30–28.11 |
+
+Raw JSON, stderr, system/GPU state, exact args, and 500 ms telemetry are in
+`results/20261130T-qwen38-35b-q4km/`. A three-repeat decode-only placement
+check with `-ncmoe 39` averaged 28.56 t/s (27.14–29.33), overlapping the
+`-ncmoe 40` samples; this is inconclusive, not an accepted placement speedup.
+The earlier `-ncmoe 40` 128-token smoke measured PP128 96.03 t/s and TG128
+26.40 t/s; use the longer repeated sweep above for headline figures.
+
+The posted 262,144-token context could not be initialized on this GPU with the
+tested placement and Q8_0 KV. With batch/ubatch 512, CUDA compute-buffer
+allocation failed requesting 1,010 MiB; reducing both to 128 still failed on
+794 MiB. These failures occurred before the complete KV cache was allocated,
+so this establishes that the exact tested GPU placement does not fit, not a
+measured KV-cache capacity ceiling. No `--no-kv-offload` or all-CPU 262K
+fallback was benchmarked. A loopback Jinja/reasoning API smoke at 4096 context
+answered `17 * 19 = 323` correctly with a complete response; first 128-token
+allowance truncated the explanation, and the 256-token retry finished.
+This is a sanity check, not broad quality, coding, or tool-use validation.
+
+The result is far below the X post's 50/550 t/s figures and uses more CPU
+expert offload than its 26-layer setting. Hardware, context length, and weight
+placement differ, so treat this as a local feasibility benchmark rather than
+an apples-to-apples comparison. Next: if the user wants a 35B local agent
+evaluation, run a small fixed coding/tool-use task set at a context that fits;
+do not claim 262K support on TU116 from this work. The original Qwen3.5-0.8B
+project goal above 200 generated t/s remains reached and unchanged.
