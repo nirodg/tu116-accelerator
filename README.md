@@ -87,4 +87,13 @@ This creates a **private** repository under the authenticated account and pushes
 
 ## Research
 
-See [research plan](docs/research.md). Do not claim a speedup until it is reproduced on the actual GPU and numerical correctness is checked. Baseline/after framework is ready, but no GPU measurements have been taken in the authoring environment.
+See the [research log](docs/research.md) for measurements taken on the actual
+GTX 1660, including failed probes, correctness screens, profiling evidence,
+and reproduction details.
+
+The current GTX 1660 experimental result is documented in the latest
+[research log](docs/research.md). A patch against the pinned llama.cpp source,
+with build and benchmark instructions, is in [patches](patches/README.md).
+The patch includes rejected probes as opt-in experiments; use only the
+measured Q4 two-warp and Q5 output-shadow configuration for the reported
+205.82 tok/s result.

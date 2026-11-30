@@ -64,31 +64,53 @@ token_embd.weight: 254279680 elements, dimensions 1024 x 248320, type Q8_0. Only
 
 Q8_0 blocks have 32 values + FP16 scale (34 bytes); matrix payload 270172160 bytes (~257.66 MiB). If the output projection reads the whole weight matrix once, dividing by 1.591486 ms gives ~170 GB/s effective weight-read rate, not a measured DRAM counter. Likely bandwidth-sensitive; verify. Dedicated DP4A Q8_0 kernel tuning is the first same-weight research target, not blind conversion to FP16. HFMA2 is a separate opportunity for appropriate FP16 workloads. Do not assume the hardware can expose Tensor Cores via software.
 
-## Execute next — profiling and first bounded optimization
+## Current measurement status
 
-1. Inspect git status, pinned source, local results, environment and profiler availability. Preserve existing dirty work and discover any repository-local AGENTS.md instructions. If interrupted earlier, use existing artifacts rather than repeating everything. Maintain docs/research.md or a separate experiment log as work proceeds.
-2. Check for an existing results/ncu/q8-decode.ncu-rep or text report. If absent, run Nsight Compute against the pascal-mmq binary. Verify the installed ncu supports SM75 and the options/sections (ncu --version, --help, --list-sections), confirm kernel name matching and select a few steady-state launches. An example, to adapt locally:
+The NCU investigations in `docs/research.md` are complete. The Q4 fused
+normal-K matvec is L1TEX-latency limited (5.50 long-scoreboard stalls per
+issue-active cycle, 0.93 eligible warps/scheduler, 68.02% peak bandwidth,
+no spills). Q5_0 output-shadow matvec reaches 90.37% peak DRAM bandwidth and
+shows barrier stalls at 6.88 per issue-active cycle.
 
-    mkdir -p results/ncu
-    LD_LIBRARY_PATH="/usr/local/cuda-12.9/lib64:${LD_LIBRARY_PATH:-}" ncu \
-      --kernel-name-base demangled \
-      --kernel-name 'regex:mul_mat_vec_q<[^,]*8,' \
-      --launch-skip 8 --launch-count 3 \
-      --clock-control none --cache-control none \
-      --section SpeedOfLight --section MemoryWorkloadAnalysis \
-      --section LaunchStats --section Occupancy \
-      -o results/ncu/q8-decode \
-      work/build-pascal-mmq/bin/llama-bench \
-      -m models/Qwen3.5-0.8B-Q4_0.gguf -ngl 99 -t 8 -p 0 -n 32 -r 1
+The accepted experimental comparison is default Q4_0 plus Q5 output shadow
+(A), Q4_0 two-warp small-K plus the same Q5 path (B), then default Q4_0 (A2).
+TG256 was 198.989 / 205.819 / 199.222 tokens/s (+3.37%); PP512 was 4978.70 /
+4926.12 / 4848.12 t/s (+0.26%); PP2048 was 4483.60 / 4483.17 / 4511.45 t/s
+(-0.32%). The >200 benchmark objective is reached with the prefill result
+retained. The 32-chunk, `-ub 1` PPL comparison was 18.7591 for Q5 output
+shadow versus 18.7185 for original Q8 output (+0.217%). One fixed 64-token
+prompt matched byte-for-byte between default Q4 and Q4 two-warp builds after
+filtering the CLI timing line. Wider task validation remains open.
 
-    ncu --import results/ncu/q8-decode.ncu-rep --page details > results/ncu/q8-decode.txt
+A source patch against `918fe468dbaae80bcdaf975c1b368023f2578ead` is tracked at
+`patches/llama.cpp-918fe468d-tu116-experiments.patch`. It passed
+`git apply --unidiff-zero --check` against the clean pinned checkout. Its build guide is
+`patches/README.md`. The configured GitHub project is private; keep it private
+until the user explicitly chooses a public release.
 
-   Use fresh filenames if they exist. Skip/count applies to matched kernels; verify actual capture. No chmod, modprobe, driver security change or sudo if ERR_NVGPUCTRPERM, unsupported-device or other blocker appears. Document the error and use Nsight Systems timeline, a standalone microbenchmark and safe static analysis instead. Counter replay can perturb cache behavior; report that limitation.
-3. Inspect ggml/src/ggml-cuda/mmvq.cu, vecdotq.cuh and relevant architecture/quantization headers in the pinned source. Confirm block geometry, warp count, row tiling, small-K behavior, Q8_0/Q8_1 dot product (DP4A), coalescing, bytes, occupancy and output shapes. Inspect actual SASS if available, without asserting JIT code is identical to PTX.
-4. Choose ONE measurable first hypothesis based on evidence (e.g. Q8_0 output projection warp/block/row layout, vectorized loads or reducing redundant loads). Create a separate git worktree for pinned upstream source and separate build directory, record parent revision and patch SHA256. Extend scripts without weakening baseline cleanliness/control checks; do not edit the pinned baseline worktree. Prefer a narrow standalone microbenchmark comparing real shapes, with seeded inputs, reference output and CUDA-event timings, warmups and repeated measurements; record effective GB/s and relative/absolute error. No changes to weights for this track.
-5. If evidence supports integration, implement a narrowly scoped TU116-specific candidate with fallback for other shapes/types/hardware. Preserve all existing semantics, fusion, strides, edge cases and FP32 accumulation as applicable. Run targeted correctness tests, same-weight deterministic logit comparisons including NaN/Inf checks, repeat PPL on fixed corpus, and realistic task checks. A preliminary PPL threshold is not enough for release. No claim of improvement if results are within drift, regress quality or GPU offload changes.
-6. Run candidate vs pascal-mmq A/B/A (same pinned parent, CUDA12, architecture policy, model SHA, args, device, graph/attention policy, thread count; patch is the intentional difference). Keep PP and TG separate; retain baseline prefill. Record repeats, variance, A/A drift, telemetry and environment. Investigate long-context and combined PP/TG later. Aim for >200 t/s only if reproducible; do not force a result.
-7. Optional separate future track: output-only smaller quantization (Q6_K/Q4_0) with independent model provenance and tied-weight handling; quality tradeoff must be explicit, not called lossless or mixed into same-weight performance results. Do not pursue it until the current same-weight investigation is understood.
+The earlier Q4 one-warp A/B/A was mismatched: the A build actually had
+`GGML_CUDA_TU116_Q4_TWO_ROWS`, not `GGML_CUDA_TU116_Q4_2WARPS`. Preserve its
+raw data, but do not use it to attribute warp-count effects. The corrected
+comparison and the failed Q4 one-warp decision are in `docs/research.md`.
+
+## Next engineering action: custom Q4_0 matvec
+
+Implement a narrowly scoped custom Q4_0 MMVQ prototype in the isolated
+`work/llama-tu116-exp` worktree and a fresh build directory. Start from the
+confirmed Q4 normal-K latency profile and the pinned `mmvq.cu` / quantized
+dot-product helpers. Preserve Q4_0 block interpretation, Q8_1 activation
+semantics, FP32 accumulation, fusion, strides, and edge cases; dispatch only
+on the GTX 1660-supported shape and retain upstream fallback elsewhere.
+
+First make a real-shape microbenchmark against the upstream kernel, with
+seeded inputs, reference output, warmups, repeated CUDA-event timings, and
+absolute/relative error plus NaN/Inf checks. Only then run full TG256, PP512,
+PP2048, fixed-corpus PPL, and a deterministic prompt comparison against the
+preserved winning build. Accept only a repeatable full-model gain beyond
+A/A drift without losing the current >200 tok/s result or prefill. The Q5
+output matvec is near the DRAM ceiling, so prioritize Q4 latency hiding rather
+than spending time on a bandwidth-bound output rewrite without a new measured
+hypothesis.
 
 ## Agent execution contract
 

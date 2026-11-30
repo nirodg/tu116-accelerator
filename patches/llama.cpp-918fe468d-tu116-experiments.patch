@@ -1,0 +1,297 @@
+diff --git a/ggml/src/ggml-cuda/CMakeLists.txt b/ggml/src/ggml-cuda/CMakeLists.txt
+index 00d115619..4c63bdb47 100644
+--- a/ggml/src/ggml-cuda/CMakeLists.txt
++++ b/ggml/src/ggml-cuda/CMakeLists.txt
+@@ -119,0 +120,30 @@ if (CUDAToolkit_FOUND)
++
++    # Isolated TU116 experiment: apply this compile-time knob only to MMVQ.
++    # Keeping it file-local avoids invalidating every CUDA translation unit.
++    set(TU116_EXPERIMENT_COMPILE_DEFINITIONS)
++    if (GGML_CUDA_TU116_Q4_2WARPS)
++        list(APPEND TU116_EXPERIMENT_COMPILE_DEFINITIONS GGML_CUDA_TU116_Q4_2WARPS)
++    endif()
++    if (GGML_CUDA_TU116_Q4_TWO_ROWS)
++        list(APPEND TU116_EXPERIMENT_COMPILE_DEFINITIONS GGML_CUDA_TU116_Q4_TWO_ROWS)
++    endif()
++    if (GGML_CUDA_TU116_Q4_FOUR_ROWS)
++        list(APPEND TU116_EXPERIMENT_COMPILE_DEFINITIONS GGML_CUDA_TU116_Q4_FOUR_ROWS)
++    endif()
++    if (GGML_CUDA_TU116_Q4_VDR4)
++        list(APPEND TU116_EXPERIMENT_COMPILE_DEFINITIONS GGML_CUDA_TU116_Q4_VDR4)
++    endif()
++    if (GGML_CUDA_TU116_Q4_1WARP)
++        list(APPEND TU116_EXPERIMENT_COMPILE_DEFINITIONS GGML_CUDA_TU116_Q4_1WARP)
++    endif()
++    if (GGML_CUDA_TU116_Q5_1WARP_OUTPUT)
++        list(APPEND TU116_EXPERIMENT_COMPILE_DEFINITIONS GGML_CUDA_TU116_Q5_1WARP_OUTPUT)
++    endif()
++    if (GGML_CUDA_TU116_Q5_2WARPS_OUTPUT)
++        list(APPEND TU116_EXPERIMENT_COMPILE_DEFINITIONS GGML_CUDA_TU116_Q5_2WARPS_OUTPUT)
++    endif()
++    if (TU116_EXPERIMENT_COMPILE_DEFINITIONS)
++        set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/mmvq.cu"
++            PROPERTIES COMPILE_DEFINITIONS "${TU116_EXPERIMENT_COMPILE_DEFINITIONS}")
++    endif()
++
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index 8bae60133..9a51f52e2 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -94,0 +95 @@
++#include <unordered_map>
+@@ -1023,0 +1025,2 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
++static bool ggml_backend_buffer_is_cuda(ggml_backend_buffer_t buffer);
++
+@@ -1027,0 +1031,2 @@ struct ggml_backend_cuda_buffer_context {
++    std::unordered_map<const void *, std::pair<void *, size_t>> extra_allocations;
++    std::mutex extra_allocations_mutex;
+@@ -1034,0 +1040,4 @@ struct ggml_backend_cuda_buffer_context {
++        ggml_cuda_set_device(device);
++        for (const auto & allocation : extra_allocations) {
++            CUDA_CHECK(cudaFree(allocation.second.first));
++        }
+@@ -1038,0 +1048,19 @@ struct ggml_backend_cuda_buffer_context {
++void * ggml_cuda_buffer_get_extra(ggml_backend_buffer_t buffer, const void * key, size_t size, bool * created) {
++    GGML_ASSERT(buffer != nullptr && key != nullptr && size > 0 && created != nullptr);
++    GGML_ASSERT(ggml_backend_buffer_is_cuda(buffer));
++    ggml_backend_cuda_buffer_context * ctx = (ggml_backend_cuda_buffer_context *) buffer->context;
++    ggml_cuda_set_device(ctx->device);
++    std::lock_guard<std::mutex> lock(ctx->extra_allocations_mutex);
++    auto it = ctx->extra_allocations.find(key);
++    if (it != ctx->extra_allocations.end()) {
++        GGML_ASSERT(it->second.second == size);
++        *created = false;
++        return it->second.first;
++    }
++    void * ptr = nullptr;
++    CUDA_CHECK(cudaMalloc(&ptr, size));
++    ctx->extra_allocations.emplace(key, std::make_pair(ptr, size));
++    *created = true;
++    return ptr;
++}
++
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index fad806d76..1792d9030 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1,0 +2 @@
++#include "cpy-utils.cuh"
+@@ -6,0 +8,3 @@
++#include <cstdlib>
++#include <cstdio>
++#include <cstring>
+@@ -7,0 +12,31 @@
++#include <vector>
++
++static __global__ void q8_0_to_q5_0_shadow(const block_q8_0 * __restrict__ src,
++                                           block_q5_0 * __restrict__ dst,
++                                           size_t nblocks) {
++    const size_t ib = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
++    if (ib >= nblocks) {
++        return;
++    }
++    float values[QK8_0];
++    const float d = __half2float(src[ib].d);
++    for (int i = 0; i < QK8_0; ++i) {
++        values[i] = d * src[ib].qs[i];
++    }
++    quantize_f32_q5_0_block(values, &dst[ib]);
++}
++
++static __global__ void q8_0_to_q4_0_shadow(const block_q8_0 * __restrict__ src,
++                                           block_q4_0 * __restrict__ dst,
++                                           size_t nblocks) {
++    const size_t ib = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
++    if (ib >= nblocks) {
++        return;
++    }
++    float values[QK8_0];
++    const float d = __half2float(src[ib].d);
++    for (int i = 0; i < QK8_0; ++i) {
++        values[i] = d * src[ib].qs[i];
++    }
++    quantize_f32_q4_0_block(values, &dst[ib]);
++}
+@@ -35,0 +71,17 @@ typedef float (*vec_dot_q_cuda_t)(const void * __restrict__ vbq, const block_q8_
++#if defined(GGML_CUDA_TU116_Q4_VDR4)
++static __device__ __forceinline__ float vec_dot_q4_0_q8_1_vdr4(
++        const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1,
++        const int & kbx, const int & iqs) {
++    const block_q4_0 * bq4_0 = (const block_q4_0 *) vbq + kbx;
++    int v[4];
++    int u[8];
++#pragma unroll
++    for (int i = 0; i < 4; ++i) {
++        v[i] = get_int_b2(bq4_0->qs, iqs + i);
++        u[2*i+0] = get_int_b4(bq8_1->qs, iqs + i);
++        u[2*i+1] = get_int_b4(bq8_1->qs, iqs + i + QI4_0);
++    }
++    return vec_dot_q4_0_q8_1_impl<4>(v, u, bq4_0->d, bq8_1->ds);
++}
++#endif
++
+@@ -39,0 +92,3 @@ static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda(ggml_type type)
++#if defined(GGML_CUDA_TU116_Q4_VDR4)
++        case GGML_TYPE_Q4_0:    return vec_dot_q4_0_q8_1_vdr4;
++#else
+@@ -40,0 +96 @@ static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda(ggml_type type)
++#endif
+@@ -68,0 +125,3 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type) {
++#if defined(GGML_CUDA_TU116_Q4_VDR4)
++        case GGML_TYPE_Q4_0:    return 4;
++#else
+@@ -69,0 +129 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type) {
++#endif
+@@ -481,0 +542,35 @@ static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_d
++#if defined(GGML_CUDA_TU116_Q5_1WARP_OUTPUT)
++        // The Q5_0 output matvec is a four-row small-K CTA. NCU shows the
++        // inter-warp barrier dominates issue stalls; test one warp per row.
++        if (type == GGML_TYPE_Q5_0 && ncols_dst == 1 && small_k) {
++            return 1;
++        }
++#endif
++#if defined(GGML_CUDA_TU116_Q5_2WARPS_OUTPUT)
++        // Compare a two-row/two-warp output CTA against the barrier-free
++        // one-warp layout while retaining more K parallelism per row.
++        if (type == GGML_TYPE_Q5_0 && ncols_dst == 1 && small_k) {
++            return 2;
++        }
++#endif
++#if defined(GGML_CUDA_TU116_Q4_2WARPS)
++        // TU116 NCU: Q4_0 small-K matvecs showed 64.7-81.8% DRAM throughput
++        // and register-limited occupancy at four warps. Test two warps to
++        // reduce per-block state and expose more independent CTAs.
++        if (type == GGML_TYPE_Q4_0 && ncols_dst == 1 && small_k) {
++            return 2;
++        }
++#endif
++#if defined(GGML_CUDA_TU116_Q4_1WARP)
++        if (type == GGML_TYPE_Q4_0 && ncols_dst == 1 && small_k) {
++            return 1;
++        }
++#endif
++#if defined(GGML_CUDA_TU116_Q4_FUSED_8WARPS)
++        // The fused non-small-K Q4_0 launch is latency-limited by L1TEX
++        // dependencies with schedulers idle. More warps process K blocks in
++        // parallel and shorten each thread's serial accumulation loop.
++        if (type == GGML_TYPE_Q4_0 && ncols_dst == 1 && !small_k) {
++            return 8;
++        }
++#endif
+@@ -644,0 +740,13 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
++#if defined(GGML_CUDA_TU116_Q4_FOUR_ROWS)
++        if (type == GGML_TYPE_Q4_0 && ncols_dst == 1 && !small_k) {
++            return 4;
++        }
++#endif
++#if defined(GGML_CUDA_TU116_Q4_TWO_ROWS)
++        // TU116 scheduler samples show long L1TEX scoreboard stalls below
++        // bandwidth saturation. Give each CTA two independent Q4_0 rows so
++        // the compiler can overlap their weight loads and share Q8_1 inputs.
++        if (type == GGML_TYPE_Q4_0 && ncols_dst == 1 && !small_k) {
++            return 2;
++        }
++#endif
+@@ -872 +980,2 @@ static __global__ void mul_mat_vec_q(
+-    if (threadIdx.y > 0) {
++    if constexpr (nwarps > 1) {
++        if (threadIdx.y > 0) {
+@@ -874 +983 @@ static __global__ void mul_mat_vec_q(
+-        for (int j = 0; j < ncols_dst; ++j) {
++            for (int j = 0; j < ncols_dst; ++j) {
+@@ -876,5 +985,6 @@ static __global__ void mul_mat_vec_q(
+-            for (int i = 0; i < rows_per_cuda_block; ++i) {
+-                tmp_shared[threadIdx.y-1][j][i][threadIdx.x] = tmp[j][i];
+-                if constexpr (has_fusion) {
+-                    if (use_gate) {
+-                        tmp_shared_gate[threadIdx.y-1][j][i][threadIdx.x] = tmp_gate[j][i];
++                for (int i = 0; i < rows_per_cuda_block; ++i) {
++                    tmp_shared[threadIdx.y-1][j][i][threadIdx.x] = tmp[j][i];
++                    if constexpr (has_fusion) {
++                        if (use_gate) {
++                            tmp_shared_gate[threadIdx.y-1][j][i][threadIdx.x] = tmp_gate[j][i];
++                        }
+@@ -885,4 +995,4 @@ static __global__ void mul_mat_vec_q(
+-    }
+-    __syncthreads();
+-    if (threadIdx.y > 0) {
+-        return;
++        __syncthreads();
++        if (threadIdx.y > 0) {
++            return;
++        }
+@@ -1664,0 +1775,63 @@ void ggml_cuda_mul_mat_vec_q(
++    void * matvec_src0 = src0->data;
++    ggml_type matvec_src0_type = src0->type;
++    const char * q4_shadow_env = std::getenv("GGML_CUDA_TU116_Q4_SHADOW");
++    const char * q5_shadow_env = std::getenv("GGML_CUDA_TU116_Q5_SHADOW");
++    const bool shadow_tensor_matches =
++        src0->type == GGML_TYPE_Q8_0 && src0->buffer != nullptr &&
++        std::strcmp(ggml_get_name(src0), "token_embd.weight") == 0 &&
++        ne00 == 1024 && ne01 == 248320 && ne02 == 1 && ne03 == 1 &&
++        ncols_dst == 1 && ids == nullptr && fusion == nullptr;
++    if (shadow_tensor_matches && q4_shadow_env != nullptr && std::atoi(q4_shadow_env) != 0) {
++        const size_t nblocks = (size_t) ggml_nelements(src0) / QK8_0;
++        const size_t shadow_size = nblocks * sizeof(block_q4_0);
++        bool created = false;
++        matvec_src0 = ggml_cuda_buffer_get_extra(src0->buffer, src0, shadow_size, &created);
++        matvec_src0_type = GGML_TYPE_Q4_0;
++        if (created) {
++            const int threads = 256;
++            const int blocks = (int) ((nblocks + threads - 1) / threads);
++            q8_0_to_q4_0_shadow<<<blocks, threads, 0, stream>>>(
++                (const block_q8_0 *) src0->data, (block_q4_0 *) matvec_src0, nblocks);
++            CUDA_CHECK(cudaGetLastError());
++            GGML_LOG_INFO("TU116 Q4 shadow: converted %zu Q8_0 blocks for %s (%zu bytes)\n",
++                nblocks, ggml_get_name(src0), shadow_size);
++            const char * dump_path = std::getenv("GGML_CUDA_TU116_Q4_SHADOW_DUMP");
++            if (dump_path != nullptr && dump_path[0] != '\0') {
++                CUDA_CHECK(cudaStreamSynchronize(stream));
++                std::vector<block_q4_0> host_shadow(nblocks);
++                CUDA_CHECK(cudaMemcpy(host_shadow.data(), matvec_src0, shadow_size, cudaMemcpyDeviceToHost));
++                FILE * dump = std::fopen(dump_path, "wb");
++                GGML_ASSERT(dump != nullptr);
++                GGML_ASSERT(std::fwrite(host_shadow.data(), 1, shadow_size, dump) == shadow_size);
++                GGML_ASSERT(std::fclose(dump) == 0);
++                GGML_LOG_INFO("TU116 Q4 shadow: wrote debug tensor dump to %s\n", dump_path);
++            }
++        }
++    } else if (shadow_tensor_matches && q5_shadow_env != nullptr && std::atoi(q5_shadow_env) != 0) {
++        const size_t nblocks = (size_t) ggml_nelements(src0) / QK8_0;
++        const size_t shadow_size = nblocks * sizeof(block_q5_0);
++        bool created = false;
++        matvec_src0 = ggml_cuda_buffer_get_extra(src0->buffer, src0, shadow_size, &created);
++        matvec_src0_type = GGML_TYPE_Q5_0;
++        if (created) {
++            const int threads = 256;
++            const int blocks = (int) ((nblocks + threads - 1) / threads);
++            q8_0_to_q5_0_shadow<<<blocks, threads, 0, stream>>>(
++                (const block_q8_0 *) src0->data, (block_q5_0 *) matvec_src0, nblocks);
++            CUDA_CHECK(cudaGetLastError());
++            GGML_LOG_INFO("TU116 Q5 shadow: converted %zu Q8_0 blocks for %s (%zu bytes)\n",
++                nblocks, ggml_get_name(src0), shadow_size);
++            const char * dump_path = std::getenv("GGML_CUDA_TU116_Q5_SHADOW_DUMP");
++            if (dump_path != nullptr && dump_path[0] != '\0') {
++                CUDA_CHECK(cudaStreamSynchronize(stream));
++                std::vector<block_q5_0> host_shadow(nblocks);
++                CUDA_CHECK(cudaMemcpy(host_shadow.data(), matvec_src0, shadow_size, cudaMemcpyDeviceToHost));
++                FILE * dump = std::fopen(dump_path, "wb");
++                GGML_ASSERT(dump != nullptr);
++                GGML_ASSERT(std::fwrite(host_shadow.data(), 1, shadow_size, dump) == shadow_size);
++                GGML_ASSERT(std::fclose(dump) == 0);
++                GGML_LOG_INFO("TU116 Q5 shadow: wrote debug tensor dump to %s\n", dump_path);
++            }
++        }
++    }
++
+@@ -1666 +1839 @@ void ggml_cuda_mul_mat_vec_q(
+-        src0->data, src0->type, src1_q8_1.get(), ids_d, fusion_local, dst_d, ne00,
++        matvec_src0, matvec_src0_type, src1_q8_1.get(), ids_d, fusion_local, dst_d, ne00,
+diff --git a/ggml/src/ggml-cuda/mmvq.cuh b/ggml/src/ggml-cuda/mmvq.cuh
+index 5605bf7a4..fb8e525c1 100644
+--- a/ggml/src/ggml-cuda/mmvq.cuh
++++ b/ggml/src/ggml-cuda/mmvq.cuh
+@@ -2,0 +3,3 @@
++// Experimental per-buffer persistent storage used by the TU116 Q5 output shadow.
++void * ggml_cuda_buffer_get_extra(ggml_backend_buffer_t buffer, const void * key, size_t size, bool * created);
++

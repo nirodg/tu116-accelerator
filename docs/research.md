@@ -45,4 +45,398 @@ Peak Q4_0 PP512 5042.24 t/s (+213.96%); mean about 3.02x stock. Neither factor i
 | Q8_0 | 18.3528 | 18.3679 | +0.082% |
 | BF16 | 18.3624 | 18.3626 | +0.001% |
 
-All pass the initial 1% PPL screen (8 chunks); this is not numerical equivalence or full task validation. Next: separate PP/TG Nsight Systems traces, quantify steady-state hot kernels and GPU idle gaps, then investigate targeted changes in a separate source worktree.
+All pass the initial 1% PPL screen (8 chunks); this is not numerical equivalence or full task validation. The separate PP/TG Nsight Systems traces are now captured below; the next step is Nsight Compute counter analysis before choosing a kernel change.
+
+## Nsight Systems decode profile and Nsight Compute access block
+
+Profile artifacts: `results/20261129T060215Z-profile-Q4_0/` (the earlier
+`20261129T060147Z-profile-Q4_0/` is an incomplete first capture). The completed
+run used the pinned CUDA 12.9 builds, Qwen3.5-0.8B Q4_0, `-p 0 -n 256 -r 3`,
+and captured separate prefill and decode traces for `stock-cuda12` and
+`pascal-mmq`. The traces include startup, warmup, and repeated benchmark work;
+use the kernel totals to rank work, not as standalone throughput results.
+
+In decode, the three dominant Q4_0 `mul_mat_vec_q` specializations together
+account for about 46% of measured GPU kernel time (pascal-mmq: 16.9%, 16.2%,
+and 13.0%). A `mul_mat_vec_q` Q8_0 specialization accounts for 31.4%, Q8_1
+activation quantization for 5.9%, gated-delta recurrence for 3.6%, and the
+flash-attention tile for under 1%. The same four leading matvec groups also
+dominate the stock trace at similar shares. This establishes matrix-vector
+work as the main decode kernel-time target, but Nsight Systems cannot establish
+whether those kernels are limited by memory traffic, instruction issue,
+occupancy, or latency.
+
+The retained SQLite trace also gives stable candidate launch configurations
+for targeted counter capture. Q8_0 uses grid `(248320, 1, 1)`, block `(32, 4,
+1)`, 64 registers/thread, and 384 bytes static shared memory in all 769
+instances. The top fused Q4_0 variant uses grid `(896, 1, 1)`, block `(32, 4,
+1)`, 72 registers/thread, and 3072 bytes shared memory in 18,456 instances.
+The Q4_0 `small_k` specialization without fusion uses grid `(1536, 1, 1)`
+with 62 registers/thread and 1536 bytes shared memory (69,210 instances); the
+fused non-`small_k` specialization uses grid `(1024, 1, 1)` with 40
+registers/thread and 768 bytes shared memory (36,143 instances). These launch
+resources helped target NCU; they are not occupancy or bandwidth measurements.
+
+The GGUF metadata confirms that `token_embd.weight` is Q8_0, shape 1024 ×
+248,320, and 270,172,160 bytes. The Q8_0 decode matvec has grid x=248,320 and
+a median launch duration of about 1.591 ms, which implies about 169.8 GB/s if
+each weight byte is streamed once per token. NVIDIA specifies the standard GTX
+1660 as 6 GB GDDR5 with a 192-bit interface and 8 Gbps memory, or 192 GB/s
+peak ([NVIDIA GeForce specifications](https://www.nvidia.com/en-us/geforce/graphics-cards/compare/)).
+Thus this one launch is at roughly 88% of theoretical peak bandwidth. This is
+a strong roofline diagnosis from observed tensor size and kernel time; NCU
+counters are still needed to measure DRAM traffic directly and check cache
+effects.
+
+The pending Nsight Compute capture was attempted on the actual GTX 1660 using
+CUDA 12.9's Nsight Compute 2026.4.0 against the existing `pascal-mmq`
+`llama-bench` binary, targeting the Q8_0 `mul_mat_vec_q` specialization with
+one launch and the basic section set. The driver rejected access with
+`ERR_NVGPUCTRPERM`; the capture produced no `.ncu-rep`. `sudo -n true` reports
+that a password is required. No driver setting was changed. This is an access
+policy blocker, not a kernel or build error.
+
+After the output-shadow experiment, NCU was retried on 2026-11-30 with the
+separate clean CUDA 12.9 baseline build, graphs disabled, one filtered
+`mul_mat_vec_q` launch, and `--set basic`. NCU connected to the real benchmark
+process but again returned `ERR_NVGPUCTRPERM` and produced no report. The exact
+command, stdout/stderr, status, and before/after `nvidia-smi` snapshots are in
+`results/ncu/20261130T-user-retry-q8/`. No profiling, driver, or clock setting
+was changed.
+
+At this point the counter investigation remained blocked pending authorized
+administrator access. Subsequent output-only shadow experiments are recorded
+in the section below; they did not modify the existing matvec kernels and do
+not supersede the need for NCU counters before custom matvec development.
+
+
+## Runtime output-embedding shadow experiments (2026-11-30)
+
+The Q8_0 tied token embedding is both the input embedding and output
+projection. Requantizing the GGUF changes both uses; a runtime shadow lets
+input token lookup retain Q8_0 while testing a smaller output matrix only.
+The hypothesis is that reducing Q8_0 output traffic helps because the observed
+270,172,160-byte output matvec takes a median 1.591 ms (about 170 GB/s, or
+roughly 88% of the GTX 1660's specified 192 GB/s peak). This is a roofline
+estimate from the tensor size and Nsight Systems duration, not a direct NCU
+counter measurement.
+
+Implementation is confined to `work/llama-tu116-exp`, branch
+`experiment/tu116-q4-mmvq`, based on the pinned upstream revision. The new
+opt-in paths in `ggml/src/ggml-cuda/mmvq.cu` convert only the exact
+`token_embd.weight` tensor with shape `[1024, 248320]`, store a persistent
+shadow allocation with the owning CUDA buffer, and dispatch single-token
+output matvecs to upstream Q5_0 or Q4_0 MMVQ. Input lookups still use the
+original Q8_0 storage. Enable Q5 with `GGML_CUDA_TU116_Q5_SHADOW=1`; enable Q4
+with `GGML_CUDA_TU116_Q4_SHADOW=1`. The optional
+`GGML_CUDA_TU116_Q5_SHADOW_DUMP` or `GGML_CUDA_TU116_Q4_SHADOW_DUMP` path is
+for byte-validation only and synchronizes/copies the shadow to disk.
+
+Both experimental conversions were checked against the corresponding offline
+requantized GGUF tensor. Q5_0 matched all 174,817,280 bytes exactly
+(SHA-256 `70a8dfc451683131965fbf7d16337e554e143cdffb2e5e9afe2f1671f4b2eacf`);
+Q4_0 matched all 143,032,320 bytes exactly (SHA-256
+`9387823f3401b6bf3db95deade65063c9f1747b9cd0299058e6e417e2b0f36e7`). This
+also confirms that the CUDA block conversion agrees with the existing
+quantizer, rather than merely producing numerically plausible values.
+
+The CUDA 12.9 experimental build is
+`work/build-tu116-exp-q5shadow` (forced MMQ, CUDA graphs enabled, CUDA
+architectures `61-virtual;80-virtual`, runtime GTX 1660 SM75). The tested
+`llama-bench` SHA-256 is
+`93c103bf060d7b98e311ec43b166e98ec218ac1326e075db56597868123a5183`;
+`llama-perplexity` is
+`983bb3a4a98387adb2d875e419dc5295d9b834e357a5900acff54e2801ef2225`, and
+`llama-cli` is
+`f0e704d0c530696b66cc9d344c8e39682aad20fe978ac523fa2063180d2762e0`. The
+worktree diff SHA-256 at this handoff is
+`0e459fff268bce2b56e6ccabaa4e76a972f3fe827fff1b0af99df3900998b3c1`. Full
+raw logs, JSON, telemetry, and tensor dumps are under
+`results/20261130T-q5-shadow/` (ignored by git). The original model hash remains
+`57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf`.
+
+### Measurements and decisions
+
+- Q5_0 output-only shadow, TG256 A/B/A on one binary: 160.890879 / 179.040233
+  / 160.917121 tok/s. Candidate is +11.27% versus the A mean and A/A drift is
+  +0.02%; still below the >200 target. The desktop GPU had unrelated activity
+  during these tests, so this is diagnostic, not acceptance data.
+- Q5_0 PP512 A/B/A: 4560.62 / 4509.39 / 4276.99 t/s; A/A drift is -6.22%, so
+  PP512 preservation is inconclusive in this run. Q5_0 PP2048 A/B/A was
+  4062.95 / 4006.21 / 4006.15 t/s (-0.70% candidate versus the A mean; A/A
+  drift -1.40%). The shadow guard is single-token-only, so these prompt runs
+  use the unmodified Q8_0 path.
+- Q5_0 single-token microbatch eight-chunk PPL (`-ub 1`): 21.8392 with shadow
+  disabled and 21.8760 enabled (+0.17%). This passes the preliminary 1%
+  screen. A deterministic 64-token CLI comparison generated identical text
+  for the runtime shadow and the offline Q5_0 output-weight model. Both differ
+  from the unmodified Q8_0 output in this short sample; this is not broad task
+  validation.
+- Q4_0 output-only shadow, TG256 A/B/A: 158.614989 / 177.785710 / 160.984408
+  tok/s (+11.26%; A/A +1.49%) under the same unrelated desktop GPU activity.
+  It did not outperform Q5_0 and did not reach 200 tok/s. Single-token PPL
+  changed from 21.8392 to 22.1877 (+1.60%), outside the preliminary screen.
+  Reject Q4_0 output shadow.
+- An earlier derived GGUF where Q4_0 also changed the input embedding had
+  PPL +1.535% and was rejected. A derived Q5_0 GGUF changing both input and
+  output had PPL +0.609% and diagnostic TG +13.51%, but did not reach 200.
+  Runtime Q5_0 is preferable because it leaves the input embedding unchanged.
+
+The target remains unmet. These tests measure dispatch to existing Q5_0/Q4_0
+MMVQ kernels; they do not implement a new custom matvec. A fresh authorized
+Nsight Compute capture is now available and its basic counters are summarized
+below. Do not change installed drivers, profiling permissions, clocks, or boot
+settings. The next step is one controlled Q4_0 warp-count tuning experiment in
+the isolated worktree, based on the measured register and occupancy limits;
+collect scheduler and warp-stall counters before broadening the change.
+
+### Nsight Systems fallback comparison
+
+Since NCU remained unavailable, a short `nsys profile` comparison was captured
+with graphs disabled, one 32-token decode, and the same experimental binary
+with the Q5 shadow off/on. Reports are in
+`results/20261130T-q5-shadow/nsys-decode/`. The Q8_0 output matvec median was
+1.830 ms (33 instances); the Q5_0 output matvec median was 1.012 ms (33
+instances), while the one-time Q8_0-to-Q5_0 converter took 9.96 ms. On these
+profiled durations, the converter amortizes after roughly 13 generated tokens.
+The output matvec's reduced per-token time is consistent with the measured
+TG256 improvement, but the short nsys run had unrelated GPU activity and its
+end-to-end 134.65 versus 168.22 tok/s results are not comparable acceptance
+data. The profile does not measure physical DRAM transactions or counters.
+
+With the Q5 output matvec reduced, the three dominant Q4_0 MMVQ groups
+account for about 50% of decode kernel time in this short trace. NCU has now
+confirmed a mixed picture: one group is near DRAM bandwidth, while two groups
+have lower bandwidth and achieved occupancy. This motivates a narrow warp
+count experiment, with scheduler/warp-state metrics to follow.
+
+### Authorized Nsight Compute counters (2026-11-30)
+
+The machine owner ran the four filtered captures with CUDA graphs disabled,
+the clean CUDA 12.9 baseline build, `--set basic`, and one matching launch per
+report. NCU collected nine passes for each launch on the real GTX 1660. Raw
+reports (`.ncu-repz`), CSV exports, and launch logs are under
+`results/ncu/20261130T075008Z-authorized/`. Nsight Compute 2026.4 emits the
+compressed `.ncu-repz` suffix; an initial export glob expected `.ncu-rep`, so
+the reports were imported directly and exported successfully to CSV.
+
+| Kernel specialization | Grid / block | DRAM throughput | SM compute | Duration | Regs/thread | Static shared | Theoretical / achieved occupancy |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Q8_0 output, `(8,1,0,0,0)` | 248,320 / 128 | 89.28% | 47.26% | 1.61 ms | 64 | 384 B | 100% / 81.79% |
+| Q4_0 fused `small_k`, `(2,1,1,1,0)` | 896 / 128 | 64.69% | 24.59% | 40.29 µs | 72 | 3,072 B | 87.50% / 73.61% |
+| Q4_0 `small_k`, `(2,1,0,1,0)` | 1,536 / 128 | 81.75% | 31.98% | 27.07 µs | 62 | 1,536 B | 100% / 86.48% |
+| Q4_0 fused, `(2,1,1,0,0)` | 1,024 / 128 | 59.63% | 34.45% | 10.53 µs | 40 | 768 B | 100% / 65.21% |
+
+The Q8_0 output matvec is confirmed DRAM-bandwidth-bound: 89.28% DRAM
+throughput, low relative SM compute utilization, and measured 1.61 ms for the
+270 MB matrix. The Q4_0 `small_k` non-fused kernel is also substantially
+memory-bound at 81.75%. The fused `small_k` group is capped by registers at
+seven resident blocks per SM (theoretical occupancy 87.5%), yet achieves only
+73.61% occupancy and 64.69% DRAM throughput. The fused non-`small_k` group
+achieves 65.21% occupancy despite a 100% theoretical limit and only 59.63%
+DRAM throughput. Basic counters do not reveal eligible-warps-per-scheduler or
+stall reasons, so do not infer the latter group's cause yet.
+
+The first isolated kernel-configuration experiment is complete; see the next
+section. A detailed NCU capture of the fused normal-K path and subsequent
+layout probes are documented below. The stall counters now identify latency
+as the limiter, while several warp/row-width probes failed to improve decode.
+
+### TU116 Q4_0 two-warp MMVQ experiment (2026-11-30)
+
+In the isolated `work/llama-tu116-exp` worktree, a compile-time guarded
+experiment changed `calc_nwarps()` from four to two for generic-table Q4_0
+single-destination small-K MMVQ. The existing four-warp executable in
+`work/build-tu116-exp-q5shadow` served as A; candidate B was built separately
+in `work/build-tu116-exp-q4-2warp` with
+`GGML_CUDA_TU116_Q4_2WARPS`. Both use the same pinned upstream revision,
+CUDA 12.9, forced MMQ, CUDA graphs, and model. The guard changes the launch
+configuration only; it does not change quantized weights or arithmetic.
+
+Raw logs and benchmark JSON are under `results/20261130T-q4-2warp/` (ignored
+by git). The candidate `llama-bench` SHA-256 is
+`fa2af1074e10b48ab8f94de158bd216af6eb4436c1cc230334686a24fe9870f4` and the
+candidate `llama-perplexity` SHA-256 is
+`dfc2b44147224807f09c0f033732d49c912a4cf85a7e6c7ffc2e491b7ee09977`.
+Benchmark settings were `-ngl 99 -t 8 -b 512 -ub 512 -fa auto`; TG used 256
+tokens, PP used 512 or 2048 tokens. Initial passes used three repetitions,
+follow-up TG and PP512 checks used five.
+
+| Workload | Four-warp A | Two-warp B | Difference |
+|---|---:|---:|---:|
+| TG256 (mean of two runs) | 175.38 tok/s | 180.34 tok/s | +2.83% |
+| PP512 (mean of three runs) | 4,862.21 tok/s | 4,767.98 tok/s | -1.94% |
+| PP2048 (A/B) | 4,494.50 tok/s | 4,492.89 tok/s | -0.04% |
+
+TG candidate runs were 179.76 tok/s at three repetitions and 180.91 tok/s at
+five; A runs were 174.90 and 175.85 tok/s. The gain repeats, but is too small
+to approach the 200 tok/s objective. PP512's initial B run was low (4,658.88
+tok/s); a five-repetition repeat reached 4,790.22, and a matched five-repeat
+A/B check measured 4,858.72 versus 4,854.84 tok/s. This suggests no material
+PP512 effect from the single-destination guard; including the noisy initial
+B run gives the conservative aggregate above. PP2048 was neutral.
+
+On the fixed eight-chunk corpus with `-ub 1`, both four-warp A and candidate B
+reported PPL 21.8392, with identical per-chunk values. This is a focused
+single-token-path quality check, not broad task validation. The compile-time
+guard and candidate build remain experimental; do not promote this tuning as
+the project result. Retain it as a measured positive variant for future
+benchmarking. The >200 tok/s goal remains unmet.
+
+The NCU basic set does not explain why the fused non-small-K Q4_0 launch has
+65.21% achieved occupancy while its theoretical limit is 100%. The next
+profiling step is to repeat that single matching launch with scheduler, warp
+stall, instruction, and memory-workload sections. This is needed before
+choosing the first new custom matvec design.
+
+The first detailed-section attempt on 2026-11-30 ran the benchmark but matched
+no kernels: the filter omitted NCU's demangled template type annotations. The
+available-kernel list did confirm the target signature as
+`mul_mat_vec_q<(ggml_type)2, (int)1, (bool)1, (bool)0, (bool)0>`. The corrected
+escaped-literal filter and reproducible command are in `docs/CODEX_HANDOFF.md`;
+no detailed counters were collected in this attempt.
+
+The corrected detailed capture is
+`results/ncu/20261130T-q4-detail/q4-fused.ncu-repz`; its fully expanded CSV is
+`q4-fused-all.csv` (use `--print-details all` when importing). It profiled the
+fused normal-K Q4_0 launch `(2,1,1,0,0)`, grid 1,024, block 128, on SM 7.5.
+The important measurements are:
+
+- Scheduler: 5.51 active warps per scheduler out of a theoretical 8, but only
+  0.93 eligible; at least one warp was eligible 41.04% of cycles, and no warp
+  was eligible 58.96% of cycles. Issue rate was 0.41 warps/scheduler/cycle.
+- Warp stalls: long scoreboard is the largest reason (5.50 stall instructions
+  per issue-active cycle; 119 sampled not-issued warp samples), followed by
+  wait (1.49) and barrier (0.88). There were zero register or shared-memory
+  spills.
+- Memory: 130.37 GB/s, 68.02% of maximum bandwidth, 23.26% memory busy,
+  26.34% memory-pipe busy; L1/TEX hit rate 93.20%, L2 hit 10.04%.
+
+This is a memory-latency-limited kernel, not a saturated-bandwidth kernel:
+L1TEX dependencies leave the schedulers without eligible warps despite
+moderate bandwidth use. NVIDIA defines long-scoreboard stalls as waiting on
+L1TEX operations and recommends locating their producers and hiding latency
+with locality, ILP, unrolling, or pipelining ([Nsight Compute Profiling
+Guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html#warp-stall-reasons)).
+The counters do not identify an individual source line; preserve the report
+and use its SASS/source view if a later variant needs instruction-level
+attribution.
+
+### Follow-up launch and layout probes (2026-11-30)
+
+Several isolated variants tested ways to expose more concurrent Q4_0 work.
+Each uses a dedicated candidate build, the original Q4_0 model, and A/B/A
+TG256, PP512, and PP2048 measurements. None reached the decode target.
+
+| Variant | TG256 result | PP512 | PP2048 | Decision |
+|---|---:|---:|---:|---|
+| Eight warps for normal-K Q4_0, four-warp A mean 178.06 | 176.63 (-0.80%) | +1.38% | +1.08% | Reject: no decode gain |
+| Two rows per CTA, four-warp A mean 159.28 | 158.81 (-0.29%) | +0.13% | -0.31% | Reject: neutral |
+| Four rows per CTA, four-warp A mean 159.27 | 159.11 (-0.10%) | +0.49% | -0.02% | Reject: neutral |
+| Q4_0 VDR4 (four chunks/thread), four-warp A mean 164.99 | 159.33 (-3.43%) | -0.82% | +0.05% | Reject: decode regression |
+
+These trials do not falsify the NCU result; simply increasing CTA warps,
+independent rows, or per-thread chunk width did not hide enough latency in the
+full-model decode path. Their raw files are under `results/20261130T-q4-fused-8warp/`,
+`results/20261130T-q4-2rows/`, `results/20261130T-q4-4rows/`, and
+`results/20261130T-q4-vdr4/` (ignored by git).
+
+An earlier combined trial was labeled as Q4 two-warp plus Q5 output shadow
+and reported 193.52 tok/s across its candidate runs. Later inspection found
+that its A build directory was configured with `GGML_CUDA_TU116_Q4_TWO_ROWS`,
+which changes normal-K rows per CTA rather than the small-K warp count. Keep
+its raw data in `results/20261130T-q5-plus-q4-2warp/`, but do not attribute it
+to the Q4 two-warp small-K layout. The correctly paired experiment is recorded
+at the end of this log.
+
+This profile motivated a detailed Q5_0 output-shadow capture before selecting
+the final combined layout. The corrected NCU report and its interpretation
+follow below.
+
+### Q5_0 output NCU and one-warp layouts (2026-11-30)
+
+The corrected Q5_0 output-shadow profile is
+`results/ncu/20261130T-q5-output/q5-output.ncu-repz`; expanded counters are in
+`q5-output-all.csv`. The filtered kernel was `mul_mat_vec_q<6,1,0,1,0>`,
+grid 62,080, block 128 (four warps and four output rows). It measured 173.81
+GB/s (90.37% of peak), 30.02% memory busy, 40.41% memory-pipe busy, 88.83%
+L1/TEX hit rate, and 2% L2 hit rate. The scheduler averaged 5.13 active but
+only 0.45 eligible warps per scheduler; no warp was eligible for 66.29% of
+cycles. Barrier stalls were largest at 6.88 per issue-active cycle, followed
+by long scoreboard at 4.62; there were no spills. This Q5 output matvec is
+close to the DRAM roofline and also pays a substantial inter-warp barrier.
+
+With `GGML_CUDA_TU116_Q5_1WARP_OUTPUT`, the Q5 output path uses one warp per
+row and skips the inter-warp barrier. With Q5 shadow enabled, isolated A/B/A
+TG256 measured 196.50 / 198.52 / 198.20 tok/s; the 0.59% difference was within
+run variation. Combined with the Q4 two-warp small-K layout, the first
+five-repeat A/B/A measured 198.260 / 199.882 / 199.318 tok/s; a confirmation
+measured 198.608 / 199.206 / 199.809. Across both candidate runs B averaged
+199.54 tok/s versus 198.55 for bracket A means (+0.50%). PP512 was +0.04%
+and PP2048 +1.06% in the first set; PPL was 21.8760 for both. This layout
+alone did not robustly exceed 200.
+
+The `GGML_CUDA_TU116_Q5_2WARPS_OUTPUT` comparison, combined with Q4 two-warp,
+measured 198.218 / 198.789 / 198.318 tok/s in A/B/A (+0.26%). PP512 was
+-1.18%, PP2048 +0.40%. It did not improve decode enough to justify the extra
+layout.
+
+### Corrected combined Q4_0/Q5_0 A/B/A (2026-11-30)
+
+The first Q4 one-warp comparison used an incorrectly configured A build: the
+build path named `q4-2warp-q5-1warp` had `GGML_CUDA_TU116_Q4_TWO_ROWS` in its
+CMake cache, not `GGML_CUDA_TU116_Q4_2WARPS`. Its A/B/A and Nsight traces are
+preserved under `results/20261130T-q4-1warp-q5-1warp/`,
+`results/20261130T-q4-1warp-q5-1warp-confirm/`, and
+`results/20261130T-q4-1warp-q5-1warp-prefill-profile/`, but they are not a
+valid isolation of Q4 warp count. This was found by inspecting the actual
+NVCC compile definitions; no raw data was overwritten.
+
+Added a source-file-scoped CMake option for `GGML_CUDA_TU116_Q4_2WARPS` and
+built a correctly isolated comparison. A uses the default four-warp Q4_0
+small-K path plus the one-warp Q5_0 output shadow. B changes only Q4_0 small-K
+to two warps. Both use the Q5 output shadow (`GGML_CUDA_TU116_Q5_SHADOW=1`),
+CUDA 12.9, the pinned source revision, forced MMQ, CUDA graphs, and the same
+GTX 1660/model/bench parameters. Build caches, exact macro lines, binary hashes,
+telemetry, and all raw JSON/stderr are in
+`results/20261130T-q4-2warp-q5-1warp-final-aba/`.
+
+| Workload | A1 / B / A2 | B vs mean of A brackets |
+|---|---:|---:|
+| TG256 (tok/s) | 198.989 / 205.819 / 199.222 | +3.37% |
+| PP512 (tok/s) | 4978.70 / 4926.12 / 4848.12 | +0.26% |
+| PP2048 (tok/s) | 4483.60 / 4483.17 / 4511.45 | -0.32% |
+
+This is the accepted experimental performance result: Q4 two-warp + Q5 output
+shadow averaged 205.82 tok/s in its candidate B run, above 200, while its A
+brackets averaged 199.11 tok/s. PP512 and PP2048 remain within the measured
+A/A variation and the candidate does not trade away the established prompt
+processing result. This is the first correctly isolated combined A/B/A to
+meet the decode target.
+
+Quality evidence on the same fixed corpus is stronger than the earlier
+eight-chunk screen. With `-ub 1`, `--chunks 32`, `n_ctx=512`, original Q8_0
+output scored PPL 18.7185 +/- 0.63296; Q5_0 output shadow plus Q4 two-warp
+scored 18.7591 +/- 0.63368 (+0.217%). The eight-chunk Q5 comparison was
+21.8760 for the accepted A and 21.8894 for the rejected Q4 one-warp layout.
+For the fixed 64-token prompt, default Q4 plus Q5 shadow and Q4 two-warp plus
+Q5 shadow produced byte-identical generated content with seed 123 and
+temperature 0, after removing only the CLI timing line. Both saved content
+hashes are `6d1083c0261a0851177341d9028407a539b499c42ecf895f8fa6a3527d92f9d2`.
+
+The Q4 one-warp layout is rejected: it was slower than the correctly matched
+two-warp candidate (203.65 vs 205.82 tok/s) and its PP512 result was lower.
+Do not use the misconfigured earlier pair for causal conclusions. The user
+goal of more than 200 generated tok/s on the GTX 1660 is reached for this
+experimental configuration with prefill retained and no measured quality
+regression beyond the +0.217% PPL shift. Broader application-specific task
+validation is still advisable before treating this experiment as a release
+default. This is launch-layout tuning of existing upstream MMVQ, not a new
+custom dot-product kernel.
+
+The shareable source diff is
+`patches/llama.cpp-918fe468d-tu116-experiments.patch`, parented on the exact
+revision above. Its SHA-256 is
+`e1ebcb35231f1c9f6c57929f2282ae1c8a10234058850e2f3e586ed4cb10a043`; it
+passed `git apply --unidiff-zero --check` against the clean pinned checkout. Reproduction
+instructions and compile/runtime flags are in `patches/README.md`.
