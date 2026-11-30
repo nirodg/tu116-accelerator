@@ -643,7 +643,67 @@ verified with `git apply --check`, application, and `git diff --check` in a
 fresh pinned worktree. Its checksum sidecar was updated. The working source
 and builds were not modified by this packaging fix.
 
-Next: inspect the accepted pair-ILP SASS schedule and choose a distinct
-latency-hiding hypothesis. Keep pair-ILP opt-in, keep split-accum rejected,
-and preserve the existing >200 t/s configuration. No installed kernel update
-or reboot is needed.
+The accepted pair-ILP capture's active path has four IDP.4A instructions in
+serial chains. This led to the next experiment below. Keep pair-ILP opt-in,
+keep split-accum rejected, and preserve the existing >200 t/s configuration.
+No installed kernel update or reboot is needed.
+
+### TU116 Q4 pair-ILP explicit dp4a interleaving (2026-11-30)
+
+The active-path Nsight SASS showed the paired Q4 helper issuing its integer
+dot-product instructions in serial chains. To test whether scheduling the two
+independent K-block chains between each other's dependent IDP.4A operations
+would improve latency hiding, a new helper explicitly alternates the two
+`ggml_cuda_dp4a` accumulators. This candidate is in the isolated
+`work/llama-tu116-q4-pair-interleave` worktree and build
+`work/build-tu116-exp-q4-pair-interleave`; it retains the measured pair-ILP,
+Q4 two-warp, and Q5 one-warp output settings.
+
+The generated PTX for the active fused Q4 specialization confirms that the two
+`dp4a` chains alternate (see instructions around lines 1815620-1815647 in
+`results/20261130T-q4-pair-interleave/q4-pair-interleave-ptx.txt`). This
+provides compiler-level evidence that the intended schedule was generated.
+Six interleaved TG256 runs (A/B/A then B/A/B, five samples each) found no
+decode gain:
+
+| Run | Pair-ILP A | Interleaved B |
+|---|---:|---:|
+| 1 | 209.123 t/s | 208.459 t/s |
+| 2 | 209.307 t/s | 209.605 t/s |
+| 3 | 208.532 t/s | 207.772 t/s |
+| Combined 15-sample mean | 208.987 t/s | 208.612 t/s |
+
+The candidate averaged -0.180%, within run variation; reject it and do not
+run prefill sweeps. Fixed 32-chunk PPL was 18.7591 +/- 0.63368, matching the
+recorded pair-ILP PPL at reported precision. This run did not separately diff
+per-chunk outputs. The first compile failed because half-to-float promotion
+made the new scale expression ambiguous; explicit float temporaries fixed
+the compile, after which the CUDA backend and both benchmark/perplexity
+executables built successfully. Logs, JSON, PPL, source patch, arguments, and
+hashes are in `results/20261130T-q4-pair-interleave/`.
+
+An unprivileged Nsight Compute attempt on this binary failed with
+`ERR_NVGPUCTRPERM`; no system or driver settings were changed. The remaining
+next step is to profile one active pair launch with sudo, checking whether
+actual SM75 SASS preserves PTX-level alternation and whether scoreboard
+counters move. Do not pursue another schedule variant without that evidence.
+Pair-ILP remains opt-in; the >200 t/s project target remains met by the
+separate validated Q4 two-warp/Q5-shadow configuration.
+
+Run the following command from the repository root to capture the candidate's
+second matching fused Q4 launch (the first launch takes the fallback path):
+
+```bash
+sudo env GGML_CUDA_DISABLE_GRAPHS=1 GGML_CUDA_TU116_Q5_SHADOW=1 \
+  /usr/local/cuda-12.9/bin/ncu \
+  --section SchedulerStats --section WarpStateStats \
+  --section InstructionStats --section MemoryWorkloadAnalysis \
+  --kernel-name-base demangled \
+  --kernel-name 'regex:.*mul_mat_vec_q<\(ggml_type\)2, \(int\)1, \(bool\)1, \(bool\)0, \(bool\)0>.*' \
+  --launch-skip 1 --launch-count 1 \
+  --export results/20261130T-q4-pair-interleave/ncu-interleaved-launch2 \
+  --force-overwrite \
+  work/build-tu116-exp-q4-pair-interleave/bin/llama-bench \
+  -m models/Qwen3.5-0.8B-Q4_0.gguf -ngl 99 -t 8 -b 512 -ub 512 \
+  -fa auto -p 0 -n 1 -r 1 -o json
+```

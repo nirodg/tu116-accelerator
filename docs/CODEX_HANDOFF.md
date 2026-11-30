@@ -142,9 +142,19 @@ diff after discovering its previous zero-context form did not apply to clean
 pinned upstream. The replacement was applied and checked in a fresh pinned
 worktree; its `.sha256` sidecar is current.
 
-Next, inspect the accepted pair-ILP SASS schedule and choose one distinct
-latency-hiding hypothesis in a separate isolated worktree. Do not update the
-installed/current kernel or reboot; neither is needed for this work.
+An explicit interleaving experiment in
+`work/llama-tu116-q4-pair-interleave` alternated the paired dot products'
+`dp4a` chains. Six interleaved TG256 runs averaged 208.612 t/s versus 208.987
+t/s for pair-ILP (-0.180%), within run variation. Fixed 32-chunk PPL matched
+pair-ILP at 18.7591 +/- 0.63368. Reject the change; details and generated PTX
+are in `results/20261130T-q4-pair-interleave/`.
+
+The unprivileged Nsight Compute attempt failed with `ERR_NVGPUCTRPERM`; no
+system or driver changes were made. Next, run the sudo NCU command in
+`docs/research.md` to profile candidate launch 2 and check actual SM75 SASS
+plus scoreboard counters. Avoid another schedule variant until that
+kernel-level check is complete. Do not update the installed/current kernel or
+reboot; neither is needed for this work.
 
 ## Agent execution contract
 
